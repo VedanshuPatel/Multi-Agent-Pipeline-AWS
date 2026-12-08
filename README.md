@@ -35,6 +35,8 @@ The on-prem version of this repo swaps in an Ollama adapter there. [agents/risk_
 | `src/underwriting/cli.py` | `python -m underwriting <input> <output>` |
 | `data/cases/` | The three Week 8 test cases as the agent receives them. **APP-1003** is the shared test input |
 | `Dockerfile` | `python:3.15-slim`, non-root; runs `python -m underwriting` |
+| `deploy/stack.yaml` | The whole AWS deployment as one CloudFormation stack: both IAM roles, the private network, the bucket, the ECR repository, the logs, the cluster and the task definition |
+| `deploy/*.sh` | `deploy.sh`, `check-iam.sh`, `run.sh`, `teardown.sh`, and `env.sh`, which they share. See [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md) |
 | `.env.example` | Template for your git-ignored `.env`: profile, region, both model IDs. No keys |
 | `.github/workflows/ci.yml` | Runs `ruff` and `pytest` on every pull request and every push to `main` |
 
@@ -42,7 +44,7 @@ The on-prem version of this repo swaps in an Ollama adapter there. [agents/risk_
 
 ```bash
 python3.15 -m venv .venv && .venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest && .venv/bin/ruff check .          # no test calls the network
+.venv/bin/pytest && .venv/bin/ruff check .          # no test calls the network or AWS
 
 aws bedrock list-inference-profiles --query "inferenceProfileSummaries[].inferenceProfileId"   # the model IDs
 cp .env.example .env                  # then fill in the profile and the two model IDs
@@ -58,3 +60,19 @@ set -a && source .env && set +a       # load it into this shell
 | `TEMPERATURE` | unset (the model's default) | 0–1 |
 | `LLM_REQUEST_TIMEOUT_S` | `60` | Read timeout per Bedrock call. boto3 retries throttling and server errors (three attempts in all) before the fallback is asked |
 | `AWS_DEFAULT_REGION` | your profile's region | boto3 reads this one, not `AWS_REGION` |
+
+Besides the agent's own tests, `pytest` checks the deployment without calling AWS:
+- [tests/test_stack.py](tests/test_stack.py) runs `cfn-lint` on the template and pins every IAM grant, network rule and task setting in it;
+- [tests/test_deploy_scripts.py](tests/test_deploy_scripts.py) runs ShellCheck on the scripts, then runs them against a fake `aws` and `docker` and checks the commands they send.
+
+## Deploy to AWS
+
+```bash
+./deploy/deploy.sh                # the stack, the image and the cases
+./deploy/check-iam.sh             # least privilege, checked by the IAM policy simulator
+./deploy/run.sh APP-1003          # one Fargate task in the private subnet; prints the log and the result
+FORCE_FALLBACK=1 ./deploy/run.sh  # the primary is refused, so the OpenAI fallback answers
+./deploy/teardown.sh              # deletes everything
+```
+
+The deployment needs both model IDs in `.env`. [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md) is the step-by-step guide: prerequisites, the expected output of each step, the screenshots to take and troubleshooting.

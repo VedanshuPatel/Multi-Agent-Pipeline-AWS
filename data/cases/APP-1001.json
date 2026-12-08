@@ -1,0 +1,29 @@
+{
+  "case_id": "APP-1001",
+  "intake": {
+    "applicant_name": "Maya Chen",
+    "date_of_birth": "1984-03-22",
+    "license_number": "D1234567",
+    "years_licensed": 20,
+    "vehicle_year": 2021,
+    "vehicle_make": "Toyota",
+    "vehicle_model": "Camry",
+    "vehicle_vin": "4T1B11HK5MU000001",
+    "annual_mileage": 9000,
+    "disclosed_violations": [],
+    "disclosed_claims": [],
+    "application_date": "2026-11-15",
+    "age": 42,
+    "missing_fields": [],
+    "input_flags": []
+  },
+  "enrichment": {
+    "record_found": true,
+    "license_status": "valid",
+    "violations": [],
+    "claims": [],
+    "vehicle": {"vin": "4T1B11HK5MU000001", "safety_rating": 5, "theft_risk": "low"},
+    "undisclosed_items": [],
+    "summary": "The records show a valid driver's license with no violations or claims, consistent with the applicant's disclosures. The vehicle has a safety rating of 5 and low theft risk."
+  }
+}

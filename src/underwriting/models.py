@@ -14,15 +14,9 @@ class RiskAssessment(pydantic.BaseModel):
     (``guardrails.risk_level``), so the level can never contradict the score.
 
     Attributes:
-        risk_score: An integer from 0 (lowest risk) to 100 (highest). Recent major violations
-            (DUI, DWI, reckless driving) and at-fault claims weigh most; a driver under 25, a
-            short licensing history and a high-performance or high-theft vehicle weigh
-            moderately; a long clean history lowers it. Code rejects a score outside 0-100
-            with ``InvalidLLMResponse``, then assigns the level: low below 35, medium 35-64,
-            high 65 and above.
-        risk_factors: The specific facts that moved the score up or down, e.g. "DUI on
-            2025-09-12" or "20 years licensed with a clean record". They make the score
-            explainable to a human reviewer.
+        risk_score: Sum of the four rubric scores, from 0 (lowest risk) to 100 (highest).
+        risk_factors: One entry per rubric criterion, with points awarded, maximum points,
+            and the evidence used to judge the case.
         rationale: Two or three sentences on how the factors combine into the score.
     """
 

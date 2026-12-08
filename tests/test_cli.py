@@ -43,7 +43,7 @@ def test_score_case_records_what_produced_the_score(fake_llm):
     assert {key: result[key] for key in ("case_id", "model", "prompt_version", "usage")} == {
         "case_id": "APP-1003",
         "model": "fake-model",
-        "prompt_version": "risk-scoring-v1",
+        "prompt_version": "risk-scoring-v3",
         "usage": {"input_tokens": 100, "output_tokens": 50},
     }
 

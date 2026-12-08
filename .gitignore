@@ -221,3 +221,16 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# macOS
+.DS_Store
+
+# Local results
+output/
+
+# Local settings (.env.example is the committed template)
+.env.*
+!.env.example
+
+# The working plan, kept locally
+plan.md

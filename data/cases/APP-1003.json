@@ -1,0 +1,29 @@
+{
+  "case_id": "APP-1003",
+  "intake": {
+    "applicant_name": "Tyler Brooks",
+    "date_of_birth": "2005-04-02",
+    "license_number": "D5550199",
+    "years_licensed": 3,
+    "vehicle_year": 2024,
+    "vehicle_make": "Ford",
+    "vehicle_model": "Mustang GT",
+    "vehicle_vin": "1FA6P8CF5R5000003",
+    "annual_mileage": 15000,
+    "disclosed_violations": ["speeding ticket, 2025"],
+    "disclosed_claims": [],
+    "application_date": "2026-11-15",
+    "age": 21,
+    "missing_fields": [],
+    "input_flags": []
+  },
+  "enrichment": {
+    "record_found": true,
+    "license_status": "valid",
+    "violations": [{"date": "2025-07-19", "type": "speeding"}],
+    "claims": [{"date": "2026-03-14", "type": "collision", "at_fault": true, "amount_usd": 8200}],
+    "vehicle": {"vin": "1FA6P8CF5R5000003", "safety_rating": 4, "theft_risk": "high"},
+    "undisclosed_items": ["2026-03-14: At-fault collision claim for $8,200."],
+    "summary": "The records show a valid driver's license with a speeding violation on 2025-07-19, which the applicant disclosed, and an at-fault collision claim for $8,200 on 2026-03-14, which they did not. The vehicle has a safety rating of 4 and high theft risk."
+  }
+}

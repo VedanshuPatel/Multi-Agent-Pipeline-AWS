@@ -1,0 +1,29 @@
+{
+  "case_id": "APP-1002",
+  "intake": {
+    "applicant_name": "Jordan Reyes",
+    "date_of_birth": "1997-06-10",
+    "license_number": "D7654321",
+    "years_licensed": 11,
+    "vehicle_year": 2019,
+    "vehicle_make": "Honda",
+    "vehicle_model": "Civic",
+    "vehicle_vin": "2HGFC2F69KH000002",
+    "annual_mileage": 12000,
+    "disclosed_violations": ["DUI, September 2025 (alcohol education program completed)"],
+    "disclosed_claims": [],
+    "application_date": "2026-11-15",
+    "age": 29,
+    "missing_fields": [],
+    "input_flags": []
+  },
+  "enrichment": {
+    "record_found": true,
+    "license_status": "valid",
+    "violations": [{"date": "2025-09-12", "type": "DUI"}],
+    "claims": [],
+    "vehicle": {"vin": "2HGFC2F69KH000002", "safety_rating": 5, "theft_risk": "medium"},
+    "undisclosed_items": [],
+    "summary": "The records show a valid driver's license with one DUI on 2025-09-12, which the applicant disclosed, and no claims. The vehicle has a safety rating of 5 and medium theft risk."
+  }
+}

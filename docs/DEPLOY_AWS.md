@@ -103,8 +103,10 @@ If the second run fails, see the fallback rows in [Troubleshooting](#troubleshoo
 It:
 1. **Looks up** the four values the stack needs: a zone that offers the `bedrock-runtime` endpoint, the S3 prefix list for the security group, and the foundation model behind each profile.
 2. **Deploys the stack** with `aws cloudformation deploy`. The first time takes about 5 minutes, most of it the VPC endpoints. A re-run changes only what differs.
-3. **Builds** the image for `linux/arm64`, tagged with the git commit, and **pushes** it to the stack's ECR repository.
+3. **Builds** the image for `linux/amd64`, tagged with the git commit, and **pushes** it to the stack's ECR repository.
 4. **Uploads** the three cases to `s3://risk-scoring-agent-<account>-<region>/input/`.
+
+The task runs on X86_64 so the image can be built in AWS CloudShell. ARM64 (Graviton) is about 20% cheaper on Fargate; to switch back, change stack.yaml and deploy.sh together.
 
 **Expected:**
 - `Successfully created/updated stack - risk-scoring-agent`, then a table of every resource in `CREATE_COMPLETE`;
@@ -223,6 +225,6 @@ It empties the bucket, which CloudFormation won't delete while it holds objects.
 | `error … primary failed (…); fallback failed (…)` | Both models failed. The two reasons are in the message | Fix the first one; the fallback covers only one model at a time |
 | Task stops with `CannotPullContainerError` | The task can't reach ECR: an endpoint or a security group rule is missing | Check that `ecr.api`, `ecr.dkr` and the **s3 gateway** endpoint exist (image layers come from S3) and that the task SG allows HTTPS to the endpoints SG |
 | Task stops with `ResourceInitializationError … logs` | The `logs` endpoint is missing, or the execution role can't write the log group | Check the stack's **Resources** and the execution role's policy |
-| `exec format error` in the logs | The image was built for the wrong CPU | `deploy.sh` builds `linux/arm64`, matching the task definition; don't change one without the other |
+| `exec format error` in the logs | The image was built for the wrong CPU | `deploy.sh` builds `linux/amd64`, matching the task definition; don't change one without the other |
 | Exit code 1, with `error … AccessDenied` in the logs | The task role lacks a permission (e.g. a different bucket or model) | `./deploy/check-iam.sh`; compare with `TaskRole` in `deploy/stack.yaml` |
 | `teardown.sh` ends in `DELETE_FAILED` | Something was written to the bucket after it was emptied | Run `./deploy/teardown.sh` again |

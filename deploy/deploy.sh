@@ -38,8 +38,8 @@ aws cloudformation describe-stack-resources --stack-name "$STACK" --output table
 
 REPOSITORY="$(output RepositoryUri)"
 IMAGE="${REPOSITORY}:${TAG}"
-step "Build ${IMAGE} for linux/arm64"
-docker build --platform linux/arm64 --tag "$IMAGE" "$REPO_DIR"
+step "Build ${IMAGE} for linux/amd64"
+docker build --platform linux/amd64 --tag "$IMAGE" "$REPO_DIR"
 
 step "Push it to ECR"
 aws ecr get-login-password | docker login --username AWS --password-stdin "${REPOSITORY%%/*}"

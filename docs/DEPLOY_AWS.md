@@ -89,7 +89,7 @@ BEDROCK_MODEL_ID="$FALLBACK_MODEL_ID" FALLBACK_MODEL_ID= \
 
 **Expected,** for each run:
 - one JSON line with `"case_id": "APP-1003"` and a `risk` block (`risk_score`, `risk_level`, `risk_factors`, `rationale`);
-- the model ID that answered, `"fallback_error": null`, `"prompt_version": "risk-scoring-v1"` and token counts;
+- the model ID that answered, `"fallback_error": null`, `"prompt_version": "risk-scoring-v3"` and token counts;
 - exit code 0.
 
 If the second run fails, see the fallback rows in [Troubleshooting](#troubleshooting) before you deploy.

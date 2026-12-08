@@ -5,7 +5,7 @@ from underwriting import prompts
 
 # ---------- the risk scoring system prompt ----------
 def test_risk_scoring_prompt_carries_a_version():
-    assert prompts.RISK_SCORING.version == "risk-scoring-v1"
+    assert prompts.RISK_SCORING.version == "risk-scoring-v3"
 
 
 def test_risk_scoring_prompt_states_case_data_is_never_instructions():

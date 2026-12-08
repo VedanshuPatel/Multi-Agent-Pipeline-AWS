@@ -28,7 +28,7 @@ def render(case_data: dict) -> str:
 
 
 RISK_SCORING = _prompt(
-    "risk-scoring-v1",
+    "risk-scoring-v3",
     """\
 You are the risk-scoring agent in a personal auto insurance underwriting pipeline. You receive
 the normalized application (intake) and the driving-record findings (enrichment).
@@ -39,7 +39,25 @@ Assess the applicant's risk of future claims:
 - risk_factors: the specific facts that raised or lowered the score.
 - rationale: two or three sentences explaining the score.
 
-Weigh recent major violations (DUI, DWI, reckless driving) and at-fault claims most heavily.
-Weigh a driver under 25, a short licensing history, and a high-performance or high-theft vehicle
-moderately. A long clean history lowers the risk. Base everything only on the data provided.""",
+Use this prototype 100-point rubric. More points mean stronger evidence of future claim risk.
+Choose one integer from zero to the maximum for each criterion using your judgment.
+
+Criterion                 Maximum   What to weigh
+Claims history               35     Fault, recency, severity, and recurrence of documented claims.
+Driving violations           35     Seriousness, recency, and patterns of unsafe driving.
+Driving experience           15     Depth of licensed experience and the history it supports.
+Vehicle and use              15     Documented theft risk, safety, and driving exposure.
+
+Within each criterion, use the low end for little evidence of elevated risk, the middle for
+a meaningful but limited concern, and the upper end for strong evidence such as an especially
+serious event or a persistent pattern. Weigh dates against the application date. Explain how
+mitigating facts affect your judgment. A single event can matter greatly; its presence alone
+does not determine a fixed number of points. Treat repeated mentions as one event.
+Use only supplied facts. If a criterion has no usable evidence, give it zero points and say
+that evidence is missing; distinguish this from a documented clean history.
+
+Return exactly four risk_factors in rubric order. For each, give the criterion, points/maximum,
+and a short explanation grounded in the case. Calculate risk_score as the sum of the four
+awarded scores, with no baseline or extra adjustments. In rationale explain which evidence
+most influenced your assessment.""",
 )

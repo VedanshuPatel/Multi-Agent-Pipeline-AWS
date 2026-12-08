@@ -28,11 +28,13 @@ echo "fallback: ${FALLBACK_MODEL_ID} -> ${FALLBACK_MODEL}"
 
 step "Deploy the stack ${STACK} (about 5 minutes the first time)"
 aws cloudformation deploy --stack-name "$STACK" --template-file "${DEPLOY_DIR}/stack.yaml" \
-  --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset --tags "Project=${STACK}" \
+  --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset \
+  --tags Cohort=cohort2 Team=team_vedanshu Project=underwriting \
   --parameter-overrides \
   "BedrockModelId=${BEDROCK_MODEL_ID}" "BedrockFoundationModel=${MODEL}" \
   "FallbackModelId=${FALLBACK_MODEL_ID}" "FallbackFoundationModel=${FALLBACK_MODEL}" \
-  "ImageTag=${TAG}" "AvailabilityZone=${ZONE}" "S3PrefixListId=${S3_PREFIX_LIST}"
+  "ImageTag=${TAG}" "AvailabilityZone=${ZONE}" "S3PrefixListId=${S3_PREFIX_LIST}" \
+  "NamePrefix=${STACK}"
 aws cloudformation describe-stack-resources --stack-name "$STACK" --output table \
   --query 'StackResources[].{Resource:LogicalResourceId,Type:ResourceType,Status:ResourceStatus}'
 

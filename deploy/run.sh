@@ -22,7 +22,14 @@ INPUT="s3://${BUCKET}/input/${CASE_ID}.json"
 OUTPUT="s3://${BUCKET}/output/${CASE_ID}.json"
 ENVIRONMENT=""
 if [[ "${FORCE_FALLBACK:-}" == "1" ]]; then
-  DENIED_MODEL_ID="us.amazon.nova-pro-v1:0"  # not in the task role's policy
+  DENIED_MODEL_ID="us.amazon.nova-lite-v1:0"  # not in the task role's policy
+  forbidden_but_used() {
+    echo "run.sh: the forbidden model ${DENIED_MODEL_ID} is $1, so the task role may invoke" \
+      "it and FORCE_FALLBACK would prove nothing. Change DENIED_MODEL_ID." >&2
+    exit 1
+  }
+  [[ "$DENIED_MODEL_ID" != "${BEDROCK_MODEL_ID:-}" ]] || forbidden_but_used BEDROCK_MODEL_ID
+  [[ "$DENIED_MODEL_ID" != "${FALLBACK_MODEL_ID:-}" ]] || forbidden_but_used FALLBACK_MODEL_ID
   OUTPUT="s3://${BUCKET}/output/${CASE_ID}-fallback.json"
   ENVIRONMENT=",\"environment\":[{\"name\":\"BEDROCK_MODEL_ID\",\"value\":\"${DENIED_MODEL_ID}\"}]"
 fi

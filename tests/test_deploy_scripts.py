@@ -20,19 +20,21 @@ SCRIPTS = sorted(DEPLOY.glob("*.sh"))
 MODEL_ID = "us.anthropic.claude-sonnet-test-v1:0"
 FALLBACK_MODEL_ID = "us.openai.gpt-test-v1:0"
 ACCOUNT = "123456789012"
-BUCKET = f"risk-scoring-agent-{ACCOUNT}-us-east-1"
+# The cohort's naming convention: the stack and every resource it names start with this.
+PREFIX = "cohort2-team-vedanshu-underwriting"
+BUCKET = f"{PREFIX}-{ACCOUNT}-us-east-1"
 REGISTRY = f"{ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com"
 OUTPUTS = {
     "BucketName": BUCKET,
-    "RepositoryUri": f"{REGISTRY}/risk-scoring-agent",
-    "ClusterName": "risk-scoring-agent",
-    "TaskDefinitionArn": f"arn:aws:ecs:us-east-1:{ACCOUNT}:task-definition/risk-scoring-agent:3",
-    "TaskRoleArn": f"arn:aws:iam::{ACCOUNT}:role/risk-scoring-agent-task-role",
+    "RepositoryUri": f"{REGISTRY}/{PREFIX}",
+    "ClusterName": PREFIX,
+    "TaskDefinitionArn": f"arn:aws:ecs:us-east-1:{ACCOUNT}:task-definition/{PREFIX}:3",
+    "TaskRoleArn": f"arn:aws:iam::{ACCOUNT}:role/{PREFIX}-task-role",
     "SubnetId": "subnet-0private",
     "TaskSecurityGroupId": "sg-0task",
-    "LogGroupName": "/ecs/risk-scoring-agent",
+    "LogGroupName": f"/ecs/{PREFIX}",
 }
-TASK = f"arn:aws:ecs:us-east-1:{ACCOUNT}:task/risk-scoring-agent/0123abcd"
+TASK = f"arn:aws:ecs:us-east-1:{ACCOUNT}:task/{PREFIX}/0123abcd"
 
 # Answers the lookups the scripts make, and records every call with its standard input.
 FAKE = """#!{python}
@@ -172,12 +174,60 @@ def test_deploy_refuses_without_both_model_ids_and_calls_nothing(tmp_path):
     assert calls == []
 
 
-def test_deploy_creates_the_stack_from_the_template_with_named_iam_roles(deployed):
+def test_deploy_names_the_stack_with_the_cohort_prefix(deployed):
     argv = _call(deployed, "aws", "cloudformation", "deploy")
 
-    assert _option(argv, "--stack-name") == "risk-scoring-agent"
+    assert _option(argv, "--stack-name") == PREFIX
+
+
+def test_deploy_creates_the_stack_from_the_template(deployed):
+    argv = _call(deployed, "aws", "cloudformation", "deploy")
+
     assert _option(argv, "--template-file") == str(DEPLOY / "stack.yaml")
+
+
+def test_deploy_allows_the_stack_to_create_named_iam_roles(deployed):
+    argv = _call(deployed, "aws", "cloudformation", "deploy")
+
     assert _option(argv, "--capabilities") == "CAPABILITY_NAMED_IAM"
+
+
+def _stack_tags(calls):
+    argv = _call(calls, "aws", "cloudformation", "deploy")
+    start = argv.index("--tags") + 1
+    end = next(i for i in range(start, len(argv)) if argv[i].startswith("--"))
+    return argv[start:end]
+
+
+@pytest.mark.parametrize(
+    "tag", ["Cohort=cohort2", "Team=team_vedanshu", "Project=underwriting"], ids=str
+)
+def test_deploy_tags_the_stack(deployed, tag):
+    assert tag in _stack_tags(deployed)
+
+
+def test_deploy_tags_the_stack_with_only_the_cohort_team_and_project(deployed):
+    assert len(_stack_tags(deployed)) == 3
+
+
+OTHER_PREFIX = "cohort2-team-other-underwriting"
+
+
+@pytest.fixture
+def deployed_with_other_prefix(tmp_path):
+    env_file = f"BEDROCK_MODEL_ID={MODEL_ID}\nFALLBACK_MODEL_ID={FALLBACK_MODEL_ID}\n"
+    env_file += f"NAME_PREFIX={OTHER_PREFIX}\n"
+    result, calls = _run(tmp_path, "deploy.sh", env_file=env_file)
+    assert result.returncode == 0, result.stderr
+    return _call(calls, "aws", "cloudformation", "deploy")
+
+
+def test_deploy_names_the_stack_after_name_prefix(deployed_with_other_prefix):
+    assert _option(deployed_with_other_prefix, "--stack-name") == OTHER_PREFIX
+
+
+def test_deploy_passes_name_prefix_to_the_stack(deployed_with_other_prefix):
+    assert f"NamePrefix={OTHER_PREFIX}" in deployed_with_other_prefix
 
 
 def test_deploy_passes_every_stack_parameter(deployed):
@@ -193,6 +243,7 @@ def test_deploy_passes_every_stack_parameter(deployed):
         "ImageTag": _image_tag(),
         "AvailabilityZone": "us-east-1a",
         "S3PrefixListId": "pl-63a5400a",
+        "NamePrefix": PREFIX,
     }
 
 
@@ -246,17 +297,38 @@ def _overrides(calls):
     return container
 
 
-def test_run_starts_the_task_in_the_private_subnet_with_no_public_ip(tmp_path):
+@pytest.fixture
+def ran(tmp_path):
     result, calls = _run(tmp_path, "run.sh")
-    argv = _call(calls, "aws", "ecs", "run-task")
-
     assert result.returncode == 0, result.stderr
-    assert (_option(argv, "--cluster"), _option(argv, "--launch-type")) == (
-        "risk-scoring-agent",
-        "FARGATE",
+    return result, calls
+
+
+def test_run_starts_the_task_on_the_stacks_cluster(ran):
+    _, calls = ran
+
+    assert _option(_call(calls, "aws", "ecs", "run-task"), "--cluster") == PREFIX
+
+
+def test_run_starts_the_task_on_fargate(ran):
+    _, calls = ran
+
+    assert _option(_call(calls, "aws", "ecs", "run-task"), "--launch-type") == "FARGATE"
+
+
+def test_run_starts_the_stacks_task_definition(ran):
+    _, calls = ran
+
+    assert (
+        _option(_call(calls, "aws", "ecs", "run-task"), "--task-definition")
+        == OUTPUTS["TaskDefinitionArn"]
     )
-    assert _option(argv, "--task-definition") == OUTPUTS["TaskDefinitionArn"]
-    assert _option(argv, "--network-configuration") == (
+
+
+def test_run_starts_the_task_in_the_private_subnet_with_no_public_ip(ran):
+    _, calls = ran
+
+    assert _option(_call(calls, "aws", "ecs", "run-task"), "--network-configuration") == (
         "awsvpcConfiguration={subnets=[subnet-0private],securityGroups=[sg-0task],"
         "assignPublicIp=DISABLED}"
     )
@@ -266,7 +338,7 @@ def test_run_scores_app_1003_by_default(tmp_path):
     _, calls = _run(tmp_path, "run.sh")
 
     assert _overrides(calls) == {
-        "name": "risk-scoring-agent",
+        "name": PREFIX,
         "command": [f"s3://{BUCKET}/input/APP-1003.json", f"s3://{BUCKET}/output/APP-1003.json"],
     }
 
@@ -280,26 +352,87 @@ def test_run_scores_the_case_it_is_given(tmp_path):
     ]
 
 
-def test_run_with_force_fallback_points_the_primary_at_a_model_the_role_may_not_invoke(tmp_path):
-    _, calls = _run(tmp_path, "run.sh", FORCE_FALLBACK="1")
+FORBIDDEN_MODEL_ID = "us.amazon.nova-lite-v1:0"
 
-    assert _overrides(calls)["environment"] == [
-        {"name": "BEDROCK_MODEL_ID", "value": "us.amazon.nova-pro-v1:0"}
+
+@pytest.fixture
+def forced_fallback(tmp_path):
+    result, calls = _run(tmp_path, "run.sh", FORCE_FALLBACK="1")
+    assert result.returncode == 0, result.stderr
+    return calls
+
+
+def test_run_with_force_fallback_points_the_primary_at_a_model_the_role_may_not_invoke(
+    forced_fallback,
+):
+    assert _overrides(forced_fallback)["environment"] == [
+        {"name": "BEDROCK_MODEL_ID", "value": FORBIDDEN_MODEL_ID}
     ]
-    assert _overrides(calls)["command"][1] == f"s3://{BUCKET}/output/APP-1003-fallback.json"
 
 
-def test_run_waits_for_the_task_then_prints_its_log_and_result(tmp_path):
-    result, calls = _run(tmp_path, "run.sh")
+def test_run_with_force_fallback_writes_a_separate_result(forced_fallback):
+    assert (
+        _overrides(forced_fallback)["command"][1] == f"s3://{BUCKET}/output/APP-1003-fallback.json"
+    )
+
+
+@pytest.fixture(params=["BEDROCK_MODEL_ID", "FALLBACK_MODEL_ID"], ids=str)
+def refused(request, tmp_path):
+    """run.sh with FORCE_FALLBACK=1, where the forbidden model is one the stack uses."""
+    models = {"BEDROCK_MODEL_ID": MODEL_ID, "FALLBACK_MODEL_ID": FALLBACK_MODEL_ID}
+    models[request.param] = FORBIDDEN_MODEL_ID
+    env_file = "".join(f"{name}={value}\n" for name, value in models.items())
+    result, calls = _run(tmp_path, "run.sh", env_file=env_file, FORCE_FALLBACK="1")
+    return request.param, result, calls
+
+
+def test_run_refuses_a_forbidden_model_the_stack_uses_with_a_non_zero_exit(refused):
+    _, result, _ = refused
+
+    assert result.returncode != 0
+
+
+def test_run_refuses_a_forbidden_model_the_stack_uses_with_an_error_naming_it(refused):
+    variable, result, _ = refused
+
+    assert f"{FORBIDDEN_MODEL_ID} is {variable}" in result.stderr
+
+
+def test_run_refuses_a_forbidden_model_the_stack_uses_before_starting_a_task(refused):
+    _, _, calls = refused
+
+    assert not [c for c in calls if c["argv"][1:3] == ["ecs", "run-task"]]
+
+
+def test_run_waits_for_the_task_to_stop(ran):
+    _, calls = ran
 
     assert _call(calls, "aws", "ecs", "wait")[3:] == [
         "tasks-stopped",
         "--cluster",
-        "risk-scoring-agent",
+        PREFIX,
         "--tasks",
         TASK,
     ]
+
+
+def test_run_reads_the_log_stream_of_the_prefixed_container(ran):
+    _, calls = ran
+
+    assert _option(_call(calls, "aws", "logs", "get-log-events"), "--log-stream-name") == (
+        f"agent/{PREFIX}/0123abcd"
+    )
+
+
+def test_run_prints_the_agents_log(ran):
+    result, _ = ran
+
     assert "from the logs" in result.stdout
+
+
+def test_run_prints_the_result(ran):
+    result, _ = ran
+
     assert "from S3" in result.stdout
 
 
@@ -334,28 +467,56 @@ def test_check_iam_passes_when_the_role_may_do_exactly_what_it_needs(tmp_path):
     }
 
 
-@pytest.mark.parametrize("extra", ["s3:DeleteObject", "direct model call", "another model"])
-def test_check_iam_fails_when_the_role_may_do_more(tmp_path, extra):
+@pytest.fixture(params=["s3:DeleteObject", "direct model call", "another model"], ids=str)
+def too_permissive(request, tmp_path):
+    """check-iam.sh against a role that may also do one thing it shouldn't."""
+    extra = request.param
     too_much = {
         "s3:DeleteObject": f"s3:DeleteObject arn:aws:s3:::{BUCKET}/input/APP-1003.json",
         "direct model call": f"bedrock:InvokeModel {MODELS}/anthropic.claude-sonnet-test-v1:0",
-        "another model": f"bedrock:InvokeModel {MODELS}/amazon.nova-pro-v1:0",
+        "another model": f"bedrock:InvokeModel {MODELS}/amazon.nova-lite-v1:0",
     }[extra]
 
     result, _ = _run(tmp_path, "check-iam.sh", FAKE_ALLOWED=json.dumps([*GRANTED, too_much]))
+    return result
 
-    assert result.returncode == 1
-    assert "UNEXPECTED" in result.stdout
+
+def test_check_iam_exits_with_1_when_the_role_may_do_more(too_permissive):
+    assert too_permissive.returncode == 1
+
+
+def test_check_iam_marks_the_unexpected_answer_when_the_role_may_do_more(too_permissive):
+    assert "UNEXPECTED" in too_permissive.stdout
 
 
 # ---------- teardown.sh ----------
-def test_teardown_empties_the_bucket_then_deletes_the_stack_and_waits(tmp_path):
+@pytest.fixture
+def torn_down(tmp_path):
     result, calls = _run(tmp_path, "teardown.sh")
-    order = [" ".join(c["argv"][1:4]) for c in calls if c["argv"][1] in ("s3", "cloudformation")]
-
     assert result.returncode == 0, result.stderr
-    assert _call(calls, "aws", "s3", "rm")[3:] == [f"s3://{BUCKET}", "--recursive"]
+    return calls
+
+
+def test_teardown_empties_the_bucket(torn_down):
+    assert _call(torn_down, "aws", "s3", "rm")[3:] == [f"s3://{BUCKET}", "--recursive"]
+
+
+def test_teardown_empties_the_bucket_before_deleting_the_stack(torn_down):
+    order = [
+        " ".join(c["argv"][1:4]) for c in torn_down if c["argv"][1] in ("s3", "cloudformation")
+    ]
+
     assert order.index(f"s3 rm s3://{BUCKET}") < order.index(
         "cloudformation delete-stack --stack-name"
     )
-    assert _call(calls, "aws", "cloudformation", "wait")[3] == "stack-delete-complete"
+
+
+def test_teardown_deletes_the_prefixed_stack(torn_down):
+    assert _call(torn_down, "aws", "cloudformation", "delete-stack")[3:] == [
+        "--stack-name",
+        PREFIX,
+    ]
+
+
+def test_teardown_waits_until_the_stack_is_deleted(torn_down):
+    assert _call(torn_down, "aws", "cloudformation", "wait")[3] == "stack-delete-complete"

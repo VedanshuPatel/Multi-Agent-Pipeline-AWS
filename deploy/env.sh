@@ -19,9 +19,11 @@ export AWS_PAGER=""  # print results instead of opening a pager
 export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-us-east-1}"
 # shellcheck disable=SC2034  # used by the scripts that source this file
 REGION="$AWS_DEFAULT_REGION"
-STACK="risk-scoring-agent"
+# The cohort's naming convention: the stack, and every name in it, start with this prefix.
+# Hyphens only, since stack and bucket names allow no underscores.
+STACK="${NAME_PREFIX:-cohort2-team-vedanshu-underwriting}"
 # shellcheck disable=SC2034
-CONTAINER="risk-scoring-agent"
+CONTAINER="$STACK"
 
 step() { printf '\n==> %s\n' "$*"; }
 
@@ -33,12 +35,12 @@ output() {
 
 # The task role may invoke exactly these two models, so the stack needs both.
 require_model_ids() {
-  : "${BEDROCK_MODEL_ID:?Set BEDROCK_MODEL_ID in .env to the Sonnet inference profile ID (docs/DEPLOY_AWS.md, step 2)}"
+  : "${BEDROCK_MODEL_ID:?Set BEDROCK_MODEL_ID in .env to the Nova Pro inference profile ID (docs/DEPLOY_AWS.md, step 2)}"
   : "${FALLBACK_MODEL_ID:?Set FALLBACK_MODEL_ID in .env to the OpenAI inference profile ID (docs/DEPLOY_AWS.md, step 2)}"
 }
 
 # foundation_model PROFILE: the model behind a cross-region inference profile, e.g.
-# anthropic.claude-sonnet-... for us.anthropic.claude-sonnet-...
+# amazon.nova-pro-v1:0 for us.amazon.nova-pro-v1:0
 foundation_model() {
   local arn
   arn="$(aws bedrock get-inference-profile --inference-profile-identifier "$1" \

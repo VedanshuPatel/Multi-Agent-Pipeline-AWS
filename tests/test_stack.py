@@ -14,6 +14,7 @@ import yaml
 from cfnlint.api import lint_file
 
 STACK = Path(__file__).resolve().parents[1] / "deploy" / "stack.yaml"
+PREFIX = "cohort2-team-vedanshu-underwriting"
 PARAMETERS = {
     "BedrockModelId": "us.anthropic.claude-sonnet-test-v1:0",
     "BedrockFoundationModel": "anthropic.claude-sonnet-test-v1:0",
@@ -22,6 +23,7 @@ PARAMETERS = {
     "ImageTag": "abc1234",
     "AvailabilityZone": "us-east-1a",
     "S3PrefixListId": "pl-63a5400a",
+    "NamePrefix": PREFIX,
 }
 PSEUDO_PARAMETERS = {"AWS::AccountId": "123456789012", "AWS::Region": "us-east-1"}
 VALUES = PARAMETERS | PSEUDO_PARAMETERS
@@ -149,6 +151,76 @@ def test_stack_passes_cfn_lint():
 
 def test_stack_takes_exactly_the_parameters_deploy_sh_passes(template):
     assert set(template["Parameters"]) == set(PARAMETERS)
+
+
+# Hyphens only: stack and bucket names allow no underscores. 40 characters keep the bucket name
+# within 63 and the role names within 64.
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("Type", "String"),
+        ("Default", PREFIX),
+        ("AllowedPattern", "^[a-z0-9-]+$"),
+        ("MaxLength", 40),
+    ],
+    ids=["type", "default", "allowed pattern", "max length"],
+)
+def test_name_prefix_parameter(template, key, expected):
+    assert template["Parameters"]["NamePrefix"].get(key) == expected
+
+
+@pytest.mark.parametrize(
+    ("resource", "path", "expected"),
+    [
+        ("TaskRole", ("RoleName",), f"{PREFIX}-task-role"),
+        ("TaskRole", ("Policies", 0, "PolicyName"), f"{PREFIX}-task-policy"),
+        ("ExecutionRole", ("RoleName",), f"{PREFIX}-execution-role"),
+        ("ExecutionRole", ("Policies", 0, "PolicyName"), f"{PREFIX}-execution-policy"),
+        ("Bucket", ("BucketName",), f"{PREFIX}-123456789012-us-east-1"),
+        ("Repository", ("RepositoryName",), PREFIX),
+        ("LogGroup", ("LogGroupName",), f"/ecs/{PREFIX}"),
+        ("Cluster", ("ClusterName",), PREFIX),
+        ("TaskDefinition", ("Family",), PREFIX),
+    ],
+    ids=[
+        "task role",
+        "task policy",
+        "execution role",
+        "execution policy",
+        "bucket",
+        "repository",
+        "log group",
+        "cluster",
+        "task family",
+    ],
+)
+def test_resource_is_named_with_the_prefix(resources, resource, path, expected):
+    value = _properties(resources, resource)
+    for step in path:
+        value = value[step]
+
+    assert value == expected
+
+
+@pytest.mark.parametrize(
+    ("resource", "expected"),
+    [
+        ("Vpc", f"{PREFIX}-vpc"),
+        ("PrivateSubnet", f"{PREFIX}-private-subnet"),
+        ("PrivateRouteTable", f"{PREFIX}-private-rt"),
+        ("TaskSecurityGroup", f"{PREFIX}-task-sg"),
+        ("EndpointSecurityGroup", f"{PREFIX}-endpoints-sg"),
+    ],
+    ids=["vpc", "private subnet", "private route table", "task sg", "endpoints sg"],
+)
+def test_network_resource_name_tag_starts_with_the_prefix(resources, resource, expected):
+    tags = {tag["Key"]: tag["Value"] for tag in _properties(resources, resource)["Tags"]}
+
+    assert tags["Name"] == expected
+
+
+def test_container_is_named_with_the_prefix(container):
+    assert container["Name"] == PREFIX
 
 
 def test_stack_outputs_what_the_scripts_read(template):

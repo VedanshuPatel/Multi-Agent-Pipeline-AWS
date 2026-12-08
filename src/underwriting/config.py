@@ -20,7 +20,7 @@ class Settings(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(frozen=True)
 
-    # The Bedrock model or inference profile, e.g. us.anthropic.claude-sonnet-...; required.
+    # The Bedrock model or inference profile, e.g. us.amazon.nova-pro-v1:0; required.
     bedrock_model_id: str
     # Asked once when the primary model fails, e.g. a us.openai... profile. Unset means no
     # fallback.

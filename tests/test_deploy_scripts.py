@@ -20,19 +20,21 @@ SCRIPTS = sorted(DEPLOY.glob("*.sh"))
 MODEL_ID = "us.anthropic.claude-sonnet-test-v1:0"
 FALLBACK_MODEL_ID = "us.openai.gpt-test-v1:0"
 ACCOUNT = "123456789012"
-BUCKET = f"risk-scoring-agent-{ACCOUNT}-us-east-1"
+# The cohort's naming convention: the stack and every resource it names start with this.
+PREFIX = "cohort2-team-vedanshu-underwriting"
+BUCKET = f"{PREFIX}-{ACCOUNT}-us-east-1"
 REGISTRY = f"{ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com"
 OUTPUTS = {
     "BucketName": BUCKET,
-    "RepositoryUri": f"{REGISTRY}/risk-scoring-agent",
-    "ClusterName": "risk-scoring-agent",
-    "TaskDefinitionArn": f"arn:aws:ecs:us-east-1:{ACCOUNT}:task-definition/risk-scoring-agent:3",
-    "TaskRoleArn": f"arn:aws:iam::{ACCOUNT}:role/risk-scoring-agent-task-role",
+    "RepositoryUri": f"{REGISTRY}/{PREFIX}",
+    "ClusterName": PREFIX,
+    "TaskDefinitionArn": f"arn:aws:ecs:us-east-1:{ACCOUNT}:task-definition/{PREFIX}:3",
+    "TaskRoleArn": f"arn:aws:iam::{ACCOUNT}:role/{PREFIX}-task-role",
     "SubnetId": "subnet-0private",
     "TaskSecurityGroupId": "sg-0task",
-    "LogGroupName": "/ecs/risk-scoring-agent",
+    "LogGroupName": f"/ecs/{PREFIX}",
 }
-TASK = f"arn:aws:ecs:us-east-1:{ACCOUNT}:task/risk-scoring-agent/0123abcd"
+TASK = f"arn:aws:ecs:us-east-1:{ACCOUNT}:task/{PREFIX}/0123abcd"
 
 # Answers the lookups the scripts make, and records every call with its standard input.
 FAKE = """#!{python}
@@ -175,9 +177,29 @@ def test_deploy_refuses_without_both_model_ids_and_calls_nothing(tmp_path):
 def test_deploy_creates_the_stack_from_the_template_with_named_iam_roles(deployed):
     argv = _call(deployed, "aws", "cloudformation", "deploy")
 
-    assert _option(argv, "--stack-name") == "risk-scoring-agent"
+    assert _option(argv, "--stack-name") == PREFIX
     assert _option(argv, "--template-file") == str(DEPLOY / "stack.yaml")
     assert _option(argv, "--capabilities") == "CAPABILITY_NAMED_IAM"
+
+
+def test_deploy_tags_the_stack_with_the_cohort_team_and_project(deployed):
+    argv = _call(deployed, "aws", "cloudformation", "deploy")
+    start = argv.index("--tags") + 1
+    end = next(i for i in range(start, len(argv)) if argv[i].startswith("--"))
+
+    assert argv[start:end] == ["Cohort=cohort2", "Team=team_vedanshu", "Project=underwriting"]
+
+
+def test_deploy_takes_another_name_prefix_from_name_prefix(tmp_path):
+    env_file = f"BEDROCK_MODEL_ID={MODEL_ID}\nFALLBACK_MODEL_ID={FALLBACK_MODEL_ID}\n"
+    env_file += "NAME_PREFIX=cohort2-team-other-underwriting\n"
+
+    result, calls = _run(tmp_path, "deploy.sh", env_file=env_file)
+    argv = _call(calls, "aws", "cloudformation", "deploy")
+
+    assert result.returncode == 0, result.stderr
+    assert _option(argv, "--stack-name") == "cohort2-team-other-underwriting"
+    assert "NamePrefix=cohort2-team-other-underwriting" in argv
 
 
 def test_deploy_passes_every_stack_parameter(deployed):
@@ -193,6 +215,7 @@ def test_deploy_passes_every_stack_parameter(deployed):
         "ImageTag": _image_tag(),
         "AvailabilityZone": "us-east-1a",
         "S3PrefixListId": "pl-63a5400a",
+        "NamePrefix": PREFIX,
     }
 
 
@@ -251,10 +274,7 @@ def test_run_starts_the_task_in_the_private_subnet_with_no_public_ip(tmp_path):
     argv = _call(calls, "aws", "ecs", "run-task")
 
     assert result.returncode == 0, result.stderr
-    assert (_option(argv, "--cluster"), _option(argv, "--launch-type")) == (
-        "risk-scoring-agent",
-        "FARGATE",
-    )
+    assert (_option(argv, "--cluster"), _option(argv, "--launch-type")) == (PREFIX, "FARGATE")
     assert _option(argv, "--task-definition") == OUTPUTS["TaskDefinitionArn"]
     assert _option(argv, "--network-configuration") == (
         "awsvpcConfiguration={subnets=[subnet-0private],securityGroups=[sg-0task],"
@@ -266,7 +286,7 @@ def test_run_scores_app_1003_by_default(tmp_path):
     _, calls = _run(tmp_path, "run.sh")
 
     assert _overrides(calls) == {
-        "name": "risk-scoring-agent",
+        "name": PREFIX,
         "command": [f"s3://{BUCKET}/input/APP-1003.json", f"s3://{BUCKET}/output/APP-1003.json"],
     }
 
@@ -308,10 +328,13 @@ def test_run_waits_for_the_task_then_prints_its_log_and_result(tmp_path):
     assert _call(calls, "aws", "ecs", "wait")[3:] == [
         "tasks-stopped",
         "--cluster",
-        "risk-scoring-agent",
+        PREFIX,
         "--tasks",
         TASK,
     ]
+    assert _option(_call(calls, "aws", "logs", "get-log-events"), "--log-stream-name") == (
+        f"agent/{PREFIX}/0123abcd"
+    )
     assert "from the logs" in result.stdout
     assert "from S3" in result.stdout
 
@@ -371,4 +394,5 @@ def test_teardown_empties_the_bucket_then_deletes_the_stack_and_waits(tmp_path):
     assert order.index(f"s3 rm s3://{BUCKET}") < order.index(
         "cloudformation delete-stack --stack-name"
     )
+    assert _call(calls, "aws", "cloudformation", "delete-stack")[3:] == ["--stack-name", PREFIX]
     assert _call(calls, "aws", "cloudformation", "wait")[3] == "stack-delete-complete"

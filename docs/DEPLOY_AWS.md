@@ -10,7 +10,7 @@ All of it is one CloudFormation stack, [deploy/stack.yaml](../deploy/stack.yaml)
 ```
  laptop (admin profile)                  AWS account, one region
  ──────────────────────                  ─────────────────────────────────────────────────────────
- deploy/deploy.sh ── cloudformation ───► stack risk-scoring-agent:
+ deploy/deploy.sh ── cloudformation ───► stack cohort2-team-vedanshu-underwriting:
                                            IAM: task role + execution role
                                            VPC 10.0.0.0/16
                                             └─ private subnet 10.0.1.0/24 (no IGW, no NAT)
@@ -26,6 +26,12 @@ All of it is one CloudFormation stack, [deploy/stack.yaml](../deploy/stack.yaml)
 ```
 
 Every permission and network rule in the stack is pinned by a test in [tests/test_stack.py](../tests/test_stack.py), and the scripts by [tests/test_deploy_scripts.py](../tests/test_deploy_scripts.py). `pytest` runs both, with no AWS call.
+
+## Naming
+
+Everything the stack creates starts with the cohort prefix `cohort2-team-vedanshu-underwriting`. That covers the stack, both IAM roles and their policies, the bucket (`…-<account>-<region>`), the ECR repository, the cluster, the task family and its container, the log group (`/ecs/…`, with one `agent/<container>/<task>` stream per run) and the network's Name tags. `deploy.sh` also tags the stack with `Cohort=cohort2`, `Team=team_vedanshu` and `Project=underwriting`, and CloudFormation copies those tags to every resource that supports them.
+
+**Why:** the cohort shares one AWS account. The prefix keeps our resources apart from other teams' and lets IAM permissions be scoped to our own resources by name. The prefix uses hyphens only, because stack and bucket names don't allow underscores. To deploy under another prefix, set `NAME_PREFIX` in `.env` (at most 40 characters: lowercase letters, digits and hyphens).
 
 ## 1. Prerequisites
 
@@ -108,18 +114,18 @@ It:
 1. **Looks up** the four values the stack needs: a zone that offers the `bedrock-runtime` endpoint, the S3 prefix list for the security group, and the foundation model behind each profile.
 2. **Deploys the stack** with `aws cloudformation deploy`. The first time takes about 5 minutes, most of it the VPC endpoints. A re-run changes only what differs.
 3. **Builds** the image for `linux/amd64`, tagged with the git commit, and **pushes** it to the stack's ECR repository.
-4. **Uploads** the three cases to `s3://risk-scoring-agent-<account>-<region>/input/`.
+4. **Uploads** the three cases to `s3://cohort2-team-vedanshu-underwriting-<account>-<region>/input/`.
 
 The task runs on X86_64 so the image can be built in AWS CloudShell. ARM64 (Graviton) is about 20% cheaper on Fargate; to switch back, change stack.yaml and deploy.sh together.
 
 **Expected:**
-- `Successfully created/updated stack - risk-scoring-agent`, then a table of every resource in `CREATE_COMPLETE`;
+- `Successfully created/updated stack - cohort2-team-vedanshu-underwriting`, then a table of every resource in `CREATE_COMPLETE`;
 - the build and push output;
 - three `upload:` lines.
 
 📸 **Screenshot 2:**
 - the terminal, from the stack deploy through the push;
-- CloudFormation console → **Stacks** → `risk-scoring-agent` → **Resources**: everything the stack created.
+- CloudFormation console → **Stacks** → `cohort2-team-vedanshu-underwriting` → **Resources**: everything the stack created.
 
 ## 5. Check least privilege
 
@@ -134,7 +140,7 @@ It asks the IAM policy simulator, which is AWS's own policy evaluation, 15 quest
 **Expected:** every line starts with `ok`, and the script exits with 0.
 
 ```
-==> What the task role risk-scoring-agent-task-role may do
+==> What the task role cohort2-team-vedanshu-underwriting-task-role may do
   ok          s3:GetObject                   allowed       arn:aws:s3:::…/input/APP-1003.json
   ok          bedrock:InvokeModel            allowed       arn:aws:bedrock:…:inference-profile/us.amazon.nova-pro-v1:0
   ok          bedrock:InvokeModel            allowed       arn:aws:bedrock:…::foundation-model/amazon.nova-pro-v1:0 (through its profile)
@@ -148,8 +154,8 @@ It asks the IAM policy simulator, which is AWS's own policy evaluation, 15 quest
 ```
 
 📸 **Screenshot 1:**
-- IAM console → **Roles** → `risk-scoring-agent-task-role`: the **Permissions** tab with the policy expanded to JSON, and the **Trust relationships** tab;
-- the same for `risk-scoring-agent-execution-role`;
+- IAM console → **Roles** → `cohort2-team-vedanshu-underwriting-task-role`: the **Permissions** tab with the policy expanded to JSON, and the **Trust relationships** tab;
+- the same for `cohort2-team-vedanshu-underwriting-execution-role`;
 - the terminal's simulator output.
 
 ## 6. Look at the network
@@ -157,8 +163,8 @@ It asks the IAM policy simulator, which is AWS's own policy evaluation, 15 quest
 Nothing to run: the stack built it in step 4.
 
 📸 **Screenshot 4**, VPC console:
-- **Route tables** → `risk-scoring-agent-private-rt` → **Routes**: only `local`, plus the S3 prefix list through the gateway endpoint. No internet or NAT gateway;
-- **Security groups** → `risk-scoring-agent-task-sg` and `risk-scoring-agent-endpoints-sg` → **Inbound rules** and **Outbound rules**;
+- **Route tables** → `cohort2-team-vedanshu-underwriting-private-rt` → **Routes**: only `local`, plus the S3 prefix list through the gateway endpoint. No internet or NAT gateway;
+- **Security groups** → `cohort2-team-vedanshu-underwriting-task-sg` and `cohort2-team-vedanshu-underwriting-endpoints-sg` → **Inbound rules** and **Outbound rules**;
 - **Endpoints**, filtered on the VPC: `ecr.api`, `ecr.dkr`, `logs`, `bedrock-runtime` (interface) and `s3` (gateway).
 
 ## 7. Run the agent on Fargate
@@ -181,7 +187,7 @@ Each run starts the task in the private subnet with `assignPublicIp=DISABLED`, a
 
 📸 **Screenshot 3:**
 - the terminal for `./deploy/run.sh`;
-- optionally, CloudWatch console → **Log groups** → `/ecs/risk-scoring-agent` → the task's stream.
+- optionally, CloudWatch console → **Log groups** → `/ecs/cohort2-team-vedanshu-underwriting` → the task's stream.
 
 ### The fallback, on Fargate
 
@@ -225,7 +231,7 @@ It empties the bucket, which CloudFormation won't delete while it holds objects.
 | `Cannot connect to the Docker daemon` | Docker Desktop isn't running | Open Docker.app, wait for it to start, re-run `deploy.sh` |
 | `deploy.sh` fails with `Failed to create/update the stack` | A resource couldn't be created | CloudFormation console → the stack → **Events**: the first `CREATE_FAILED` row says why |
 | `… is in ROLLBACK_COMPLETE state and can not be updated` | The stack's first create failed, and CloudFormation rolled it back | Fix the cause from **Events**, run `./deploy/teardown.sh`, then `./deploy/deploy.sh` |
-| `CREATE_FAILED` on `Bucket`: `already exists` | A bucket named `risk-scoring-agent-<account>-<region>` is left from an earlier attempt | Empty and delete it in the S3 console, then deploy again |
+| `CREATE_FAILED` on `Bucket`: `already exists` | A bucket named `cohort2-team-vedanshu-underwriting-<account>-<region>` is left from an earlier attempt | Empty and delete it in the S3 console, then deploy again |
 | The fallback-only smoke test fails with `ValidationException` mentioning `toolChoice` or tools | That model doesn't accept forced tool use through Converse | Pick another OpenAI profile from step 2 |
 | `InvalidLLMResponse: response carried no RiskAssessment (stop reason max_tokens)` | A reasoning model spent its output budget before answering | Raise `MAX_OUTPUT_TOKENS` in `.env` (e.g. 4000) for laptop runs. For Fargate, also add it to the container's `Environment` in `deploy/stack.yaml` and to the expected environment in `tests/test_stack.py`, then re-run `deploy.sh` |
 | `error … primary failed (…); fallback failed (…)` | Both models failed. The two reasons are in the message | Fix the first one; the fallback covers only one model at a time |

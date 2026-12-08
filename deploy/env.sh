@@ -19,9 +19,11 @@ export AWS_PAGER=""  # print results instead of opening a pager
 export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-us-east-1}"
 # shellcheck disable=SC2034  # used by the scripts that source this file
 REGION="$AWS_DEFAULT_REGION"
-STACK="risk-scoring-agent"
+# The cohort's naming convention: the stack, and every name in it, start with this prefix.
+# Hyphens only, since stack and bucket names allow no underscores.
+STACK="${NAME_PREFIX:-cohort2-team-vedanshu-underwriting}"
 # shellcheck disable=SC2034
-CONTAINER="risk-scoring-agent"
+CONTAINER="$STACK"
 
 step() { printf '\n==> %s\n' "$*"; }
 

@@ -14,6 +14,7 @@ import yaml
 from cfnlint.api import lint_file
 
 STACK = Path(__file__).resolve().parents[1] / "deploy" / "stack.yaml"
+PREFIX = "cohort2-team-vedanshu-underwriting"
 PARAMETERS = {
     "BedrockModelId": "us.anthropic.claude-sonnet-test-v1:0",
     "BedrockFoundationModel": "anthropic.claude-sonnet-test-v1:0",
@@ -22,6 +23,7 @@ PARAMETERS = {
     "ImageTag": "abc1234",
     "AvailabilityZone": "us-east-1a",
     "S3PrefixListId": "pl-63a5400a",
+    "NamePrefix": PREFIX,
 }
 PSEUDO_PARAMETERS = {"AWS::AccountId": "123456789012", "AWS::Region": "us-east-1"}
 VALUES = PARAMETERS | PSEUDO_PARAMETERS
@@ -149,6 +151,69 @@ def test_stack_passes_cfn_lint():
 
 def test_stack_takes_exactly_the_parameters_deploy_sh_passes(template):
     assert set(template["Parameters"]) == set(PARAMETERS)
+
+
+def test_name_prefix_defaults_to_the_cohort_convention_and_fits_every_name(template):
+    # Hyphens only: stack and bucket names allow no underscores. 40 characters keep the
+    # bucket name within 63 and the role names within 64.
+    parameter = template["Parameters"]["NamePrefix"]
+    keys = ("Type", "Default", "AllowedPattern", "MaxLength")
+
+    assert {key: parameter.get(key) for key in keys} == {
+        "Type": "String",
+        "Default": PREFIX,
+        "AllowedPattern": "^[a-z0-9-]+$",
+        "MaxLength": 40,
+    }
+
+
+def _name_tag(resources, name):
+    return {tag["Key"]: tag["Value"] for tag in _properties(resources, name)["Tags"]}["Name"]
+
+
+def test_every_named_resource_starts_with_the_prefix(resources):
+    names = {
+        "task role": _properties(resources, "TaskRole")["RoleName"],
+        "task policy": _properties(resources, "TaskRole")["Policies"][0]["PolicyName"],
+        "execution role": _properties(resources, "ExecutionRole")["RoleName"],
+        "execution policy": _properties(resources, "ExecutionRole")["Policies"][0]["PolicyName"],
+        "bucket": _properties(resources, "Bucket")["BucketName"],
+        "repository": _properties(resources, "Repository")["RepositoryName"],
+        "log group": _properties(resources, "LogGroup")["LogGroupName"],
+        "cluster": _properties(resources, "Cluster")["ClusterName"],
+        "task family": _properties(resources, "TaskDefinition")["Family"],
+        **{
+            f"{resource} Name tag": _name_tag(resources, resource)
+            for resource in [
+                "Vpc",
+                "PrivateSubnet",
+                "PrivateRouteTable",
+                "TaskSecurityGroup",
+                "EndpointSecurityGroup",
+            ]
+        },
+    }
+
+    assert names == {
+        "task role": f"{PREFIX}-task-role",
+        "task policy": f"{PREFIX}-task-policy",
+        "execution role": f"{PREFIX}-execution-role",
+        "execution policy": f"{PREFIX}-execution-policy",
+        "bucket": f"{PREFIX}-123456789012-us-east-1",
+        "repository": PREFIX,
+        "log group": f"/ecs/{PREFIX}",
+        "cluster": PREFIX,
+        "task family": PREFIX,
+        "Vpc Name tag": f"{PREFIX}-vpc",
+        "PrivateSubnet Name tag": f"{PREFIX}-private-subnet",
+        "PrivateRouteTable Name tag": f"{PREFIX}-private-rt",
+        "TaskSecurityGroup Name tag": f"{PREFIX}-task-sg",
+        "EndpointSecurityGroup Name tag": f"{PREFIX}-endpoints-sg",
+    }
+
+
+def test_container_is_named_with_the_prefix(container):
+    assert container["Name"] == PREFIX
 
 
 def test_stack_outputs_what_the_scripts_read(template):

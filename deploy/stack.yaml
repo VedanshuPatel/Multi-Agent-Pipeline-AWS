@@ -22,6 +22,14 @@ Parameters:
   AvailabilityZone:
     Type: AWS::EC2::AvailabilityZone::Name
     Description: A zone that offers the bedrock-runtime endpoint; deploy.sh looks one up.
+  NamePrefix:
+    Type: String
+    Default: cohort2-team-vedanshu-underwriting
+    AllowedPattern: ^[a-z0-9-]+$
+    MaxLength: 40  # keeps the bucket name within 63 characters and the role names within 64
+    Description: >-
+      Starts the stack's name and every name in it. Hyphens only: stack and bucket names allow
+      no underscores. deploy.sh passes the stack name.
   S3PrefixListId:
     Type: String
     AllowedPattern: ^pl-[0-9a-f]+$
@@ -32,7 +40,7 @@ Resources:
   TaskRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: risk-scoring-agent-task-role
+      RoleName: !Sub ${NamePrefix}-task-role
       Description: What the agent itself may do. Read input/, write output/, invoke its two models.
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -48,7 +56,7 @@ Resources:
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
       Policies:
-        - PolicyName: risk-scoring-agent-task-policy
+        - PolicyName: !Sub ${NamePrefix}-task-policy
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
@@ -86,7 +94,7 @@ Resources:
   ExecutionRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: risk-scoring-agent-execution-role
+      RoleName: !Sub ${NamePrefix}-execution-role
       Description: What ECS may do to start the task. Pull its one image, write its logs.
       # As AWS documents it for the execution role: ECS sends no source to condition on.
       AssumeRolePolicyDocument:
@@ -97,7 +105,7 @@ Resources:
               Service: ecs-tasks.amazonaws.com
             Action: sts:AssumeRole
       Policies:
-        - PolicyName: risk-scoring-agent-execution-policy
+        - PolicyName: !Sub ${NamePrefix}-execution-policy
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
@@ -127,7 +135,7 @@ Resources:
       EnableDnsHostnames: true
       Tags:
         - Key: Name
-          Value: risk-scoring-agent-vpc
+          Value: !Sub ${NamePrefix}-vpc
 
   PrivateSubnet:
     Type: AWS::EC2::Subnet
@@ -138,7 +146,7 @@ Resources:
       MapPublicIpOnLaunch: false
       Tags:
         - Key: Name
-          Value: risk-scoring-agent-private-subnet
+          Value: !Sub ${NamePrefix}-private-subnet
 
   # Only the local route, plus the S3 gateway endpoint's: no internet or NAT gateway.
   PrivateRouteTable:
@@ -147,7 +155,7 @@ Resources:
       VpcId: !Ref Vpc
       Tags:
         - Key: Name
-          Value: risk-scoring-agent-private-rt
+          Value: !Sub ${NamePrefix}-private-rt
 
   PrivateSubnetRouteTable:
     Type: AWS::EC2::SubnetRouteTableAssociation
@@ -168,7 +176,7 @@ Resources:
           Description: HTTPS to S3 through the gateway endpoint
       Tags:
         - Key: Name
-          Value: risk-scoring-agent-task-sg
+          Value: !Sub ${NamePrefix}-task-sg
 
   EndpointSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -187,7 +195,7 @@ Resources:
           Description: No outbound traffic (replaces the default allow-all rule)
       Tags:
         - Key: Name
-          Value: risk-scoring-agent-endpoints-sg
+          Value: !Sub ${NamePrefix}-endpoints-sg
 
   # A separate rule, since each group refers to the other.
   TaskToEndpointsEgress:
@@ -254,7 +262,7 @@ Resources:
   Bucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub risk-scoring-agent-${AWS::AccountId}-${AWS::Region}
+      BucketName: !Sub ${NamePrefix}-${AWS::AccountId}-${AWS::Region}
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -289,7 +297,7 @@ Resources:
   Repository:
     Type: AWS::ECR::Repository
     Properties:
-      RepositoryName: risk-scoring-agent
+      RepositoryName: !Ref NamePrefix
       ImageScanningConfiguration:
         ScanOnPush: true
       EmptyOnDelete: true  # so deleting the stack also deletes the images
@@ -297,18 +305,18 @@ Resources:
   LogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: /ecs/risk-scoring-agent
+      LogGroupName: !Sub /ecs/${NamePrefix}
       RetentionInDays: 7
 
   Cluster:
     Type: AWS::ECS::Cluster
     Properties:
-      ClusterName: risk-scoring-agent
+      ClusterName: !Ref NamePrefix
 
   TaskDefinition:
     Type: AWS::ECS::TaskDefinition
     Properties:
-      Family: risk-scoring-agent
+      Family: !Ref NamePrefix
       RequiresCompatibilities: [FARGATE]
       NetworkMode: awsvpc
       RuntimePlatform:
@@ -319,7 +327,7 @@ Resources:
       TaskRoleArn: !GetAtt TaskRole.Arn
       ExecutionRoleArn: !GetAtt ExecutionRole.Arn
       ContainerDefinitions:
-        - Name: risk-scoring-agent
+        - Name: !Ref NamePrefix
           Image: !Sub ${Repository.RepositoryUri}:${ImageTag}
           Essential: true
           Environment:

@@ -387,11 +387,11 @@ def test_task_definition_runs_under_the_scoped_roles(task_definition):
     )
 
 
-def test_task_definition_is_a_small_arm64_fargate_task(task_definition):
+def test_task_definition_is_a_small_x86_64_fargate_task(task_definition):
     assert task_definition["RequiresCompatibilities"] == ["FARGATE"]
     assert task_definition["NetworkMode"] == "awsvpc"
     assert task_definition["RuntimePlatform"] == {
-        "CpuArchitecture": "ARM64",
+        "CpuArchitecture": "X86_64",
         "OperatingSystemFamily": "LINUX",
     }
     assert (task_definition["Cpu"], task_definition["Memory"]) == ("256", "512")

@@ -196,14 +196,14 @@ def test_deploy_passes_every_stack_parameter(deployed):
     }
 
 
-def test_deploy_builds_for_arm64_and_pushes_the_image_the_stack_runs(deployed):
+def test_deploy_builds_for_amd64_and_pushes_the_image_the_stack_runs(deployed):
     image = f"{OUTPUTS['RepositoryUri']}:{_image_tag()}"
 
     assert _call(deployed, "docker", "build") == [
         "docker",
         "build",
         "--platform",
-        "linux/arm64",
+        "linux/amd64",
         "--tag",
         image,
         str(REPO),

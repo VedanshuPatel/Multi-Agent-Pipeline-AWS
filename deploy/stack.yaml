@@ -6,7 +6,7 @@ Description: >-
 Parameters:
   BedrockModelId:
     Type: String
-    Description: The primary model's cross-region inference profile, e.g. us.anthropic.claude-sonnet-...
+    Description: The primary model's cross-region inference profile, e.g. us.amazon.nova-pro-v1:0
   BedrockFoundationModel:
     Type: String
     Description: The foundation model behind that profile; deploy.sh looks it up.

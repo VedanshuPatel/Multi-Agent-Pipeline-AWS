@@ -284,9 +284,22 @@ def test_run_with_force_fallback_points_the_primary_at_a_model_the_role_may_not_
     _, calls = _run(tmp_path, "run.sh", FORCE_FALLBACK="1")
 
     assert _overrides(calls)["environment"] == [
-        {"name": "BEDROCK_MODEL_ID", "value": "us.amazon.nova-pro-v1:0"}
+        {"name": "BEDROCK_MODEL_ID", "value": "us.amazon.nova-lite-v1:0"}
     ]
     assert _overrides(calls)["command"][1] == f"s3://{BUCKET}/output/APP-1003-fallback.json"
+
+
+@pytest.mark.parametrize("variable", ["BEDROCK_MODEL_ID", "FALLBACK_MODEL_ID"])
+def test_run_with_force_fallback_refuses_a_forbidden_model_the_stack_uses(tmp_path, variable):
+    models = {"BEDROCK_MODEL_ID": MODEL_ID, "FALLBACK_MODEL_ID": FALLBACK_MODEL_ID}
+    models[variable] = "us.amazon.nova-lite-v1:0"
+    env_file = "".join(f"{name}={value}\n" for name, value in models.items())
+
+    result, calls = _run(tmp_path, "run.sh", env_file=env_file, FORCE_FALLBACK="1")
+
+    assert result.returncode != 0
+    assert f"us.amazon.nova-lite-v1:0 is {variable}" in result.stderr
+    assert not [c for c in calls if c["argv"][1:3] == ["ecs", "run-task"]]
 
 
 def test_run_waits_for_the_task_then_prints_its_log_and_result(tmp_path):
@@ -339,7 +352,7 @@ def test_check_iam_fails_when_the_role_may_do_more(tmp_path, extra):
     too_much = {
         "s3:DeleteObject": f"s3:DeleteObject arn:aws:s3:::{BUCKET}/input/APP-1003.json",
         "direct model call": f"bedrock:InvokeModel {MODELS}/anthropic.claude-sonnet-test-v1:0",
-        "another model": f"bedrock:InvokeModel {MODELS}/amazon.nova-pro-v1:0",
+        "another model": f"bedrock:InvokeModel {MODELS}/amazon.nova-lite-v1:0",
     }[extra]
 
     result, _ = _run(tmp_path, "check-iam.sh", FAKE_ALLOWED=json.dumps([*GRANTED, too_much]))

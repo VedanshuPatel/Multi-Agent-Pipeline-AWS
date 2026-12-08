@@ -3,7 +3,7 @@
 This guide takes the agent from your laptop to an ECS Fargate task that:
 - runs under its own least-privilege IAM role;
 - sits in a private subnet with no route to the internet;
-- calls Claude Sonnet on Amazon Bedrock, and an OpenAI model on Bedrock if Sonnet fails.
+- calls Amazon Nova Pro on Amazon Bedrock, and OpenAI GPT-6 Sol on Bedrock if Nova Pro fails.
 
 All of it is one CloudFormation stack, [deploy/stack.yaml](../deploy/stack.yaml), so one command creates it and one deletes it. Follow the steps in order: each one says what to screenshot for the lab PDF. Plan on about 30 minutes, most of it the first deploy and the image build.
 
@@ -36,37 +36,41 @@ Every permission and network rule in the stack is pinned by a test in [tests/tes
 | Docker Desktop, running | `brew install --cask docker`, then open Docker.app once | `docker info` |
 | Admin credentials: an IAM Identity Center profile, **never the root user** | `aws configure sso` | `aws sts get-caller-identity` prints your account |
 | Your `.env` | `cp .env.example .env`, then set `AWS_PROFILE` to that profile and `AWS_DEFAULT_REGION` (default `us-east-1`). Step 2 fills in the model IDs | Every deploy script loads it. For laptop runs, load it with `set -a && source .env && set +a` |
-| Bedrock access to Claude Sonnet and to the OpenAI fallback model | Bedrock console → **Model catalog** → each model. For an Anthropic model's first use, submit the use-case form if the console asks for it | Step 3 succeeds for both |
+| Bedrock model access enabled for Amazon Nova Pro and OpenAI GPT-6 Sol in `us-east-1` | Bedrock console (`us-east-1`) → **Model catalog** → each model | Step 3 succeeds for both |
+
+Or use AWS CloudShell, which already has the AWS CLI and Docker.
 
 Your admin credentials are used only to *create* the stack. The agent never sees them: on ECS it runs under the task role. Keep access keys out of `.env`: the profile is enough.
 
 ## 2. Pick the models: two inference profile IDs
 
 New models on Bedrock are called through an **inference profile**. A `us.` profile keeps processing inside US regions. You need two:
-- **Primary:** Claude Sonnet.
-- **Fallback:** an OpenAI model. It is asked once when Sonnet fails: refused, throttled after boto3's retries, timed out, or a malformed answer.
+- **Primary:** Amazon Nova Pro, `us.amazon.nova-pro-v1:0`.
+- **Fallback:** OpenAI GPT-6 Sol, `us.openai.gpt-6-sol`. It is asked once when Nova Pro fails: refused, throttled after boto3's retries, timed out, or a malformed answer.
+
+A third model, Amazon Nova Lite (`us.amazon.nova-lite-v1:0`), is the **forbidden** model: the task role may not invoke it, and steps 5 and 7 use it to prove that. Claude on Bedrock is blocked for our account (a channel program account), so we don't use it.
 
 ```bash
 aws bedrock list-inference-profiles \
-  --query "inferenceProfileSummaries[?contains(inferenceProfileId, 'claude-sonnet') || contains(inferenceProfileId, 'openai')].[inferenceProfileId, status]" \
+  --query "inferenceProfileSummaries[?contains(inferenceProfileId, 'nova-pro') || contains(inferenceProfileId, 'openai')].[inferenceProfileId, status]" \
   --output table
 ```
 
-Put the newest `ACTIVE` `us.` profile of each into `.env`:
+Check that both are `ACTIVE`, then put them into `.env`:
 
 ```bash
-BEDROCK_MODEL_ID=us.anthropic.claude-sonnet-...
-FALLBACK_MODEL_ID=us.openai....
+BEDROCK_MODEL_ID=us.amazon.nova-pro-v1:0
+FALLBACK_MODEL_ID=us.openai.gpt-6-sol
 ```
 
 **Why the fallback is an OpenAI model on Bedrock:**
-- **A different provider.** An Anthropic outage, quota limit or model retirement doesn't take the fallback down with it.
+- **A different provider.** An Amazon Nova outage, quota limit or model retirement doesn't take the fallback down with it.
 - **Still on Bedrock.** The private subnet has no internet route. A model on Bedrock is reached through the same `bedrock-runtime` endpoint, under the same task role, with no API key. A fallback outside AWS would need a NAT gateway and a secret, which this design avoids.
 
 **Constraints on the fallback:**
 - It must be a `us.` inference profile: `deploy.sh` looks up the model behind it with `get-inference-profile`.
 - It must support tool use through the Converse API. Step 3 checks this.
-- If several OpenAI profiles are listed, compare their prices on the Bedrock pricing page. A fallback answers only when Sonnet fails, so it doesn't need to be the largest.
+- A fallback answers only when Nova Pro fails, so it doesn't need to be the largest model; compare prices on the Bedrock pricing page if you switch it.
 
 The task role may invoke these two models and no other.
 
@@ -79,7 +83,7 @@ python3.15 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/pytest                     # all green, no network
 set -a && source .env && set +a      # load your settings into this shell
 
-# 1. Sonnet, with the fallback configured
+# 1. Nova Pro, with the fallback configured
 .venv/bin/python -m underwriting data/cases/APP-1003.json output/local/APP-1003.json
 
 # 2. The fallback model on its own: it must handle the same request
@@ -132,12 +136,14 @@ It asks the IAM policy simulator, which is AWS's own policy evaluation, 15 quest
 ```
 ==> What the task role risk-scoring-agent-task-role may do
   ok          s3:GetObject                   allowed       arn:aws:s3:::…/input/APP-1003.json
-  ok          bedrock:InvokeModel            allowed       arn:aws:bedrock:…:inference-profile/us.anthropic.claude-sonnet-…
-  ok          bedrock:InvokeModel            allowed       arn:aws:bedrock:…::foundation-model/anthropic.claude-sonnet-… (through its profile)
+  ok          bedrock:InvokeModel            allowed       arn:aws:bedrock:…:inference-profile/us.amazon.nova-pro-v1:0
+  ok          bedrock:InvokeModel            allowed       arn:aws:bedrock:…::foundation-model/amazon.nova-pro-v1:0 (through its profile)
   …
 ==> What it may not do
   ok          s3:DeleteObject                implicitDeny  arn:aws:s3:::…/input/APP-1003.json
-  ok          bedrock:InvokeModel            implicitDeny  arn:aws:bedrock:…::foundation-model/anthropic.claude-sonnet-…
+  ok          bedrock:InvokeModel            implicitDeny  arn:aws:bedrock:…::foundation-model/amazon.nova-pro-v1:0
+  …
+  ok          bedrock:InvokeModel            implicitDeny  arn:aws:bedrock:…::foundation-model/amazon.nova-lite-v1:0
   …
 ```
 
@@ -170,7 +176,7 @@ Each run starts the task in the private subnet with `assignPublicIp=DISABLED`, a
 - the result it wrote to `s3://…/output/<case>.json`.
 
 **Expected:**
-- `ExitCode: 0` and the result JSON, with Sonnet as `model` and `"fallback_error": null`;
+- `ExitCode: 0` and the result JSON, with Nova Pro (`us.amazon.nova-pro-v1:0`) as `model` and `"fallback_error": null`;
 - APP-1001 scores low, APP-1002 (recent DUI) high, and APP-1003 high or upper-medium.
 
 📸 **Screenshot 3:**
@@ -183,9 +189,9 @@ Each run starts the task in the private subnet with `assignPublicIp=DISABLED`, a
 FORCE_FALLBACK=1 ./deploy/run.sh
 ```
 
-This run points the primary at a model the task role may not invoke (`us.amazon.nova-pro-v1:0`):
+This run points the primary at a model the task role may not invoke, Nova Lite (`us.amazon.nova-lite-v1:0`). `run.sh` refuses to start if Nova Lite is your `BEDROCK_MODEL_ID` or `FALLBACK_MODEL_ID`, since the test would then prove nothing:
 1. Bedrock refuses the call with `AccessDeniedException`.
-2. The agent asks the OpenAI fallback, which answers.
+2. The agent asks the GPT-6 Sol fallback, which answers.
 
 The result goes to `output/APP-1003-fallback.json`, so the normal result isn't overwritten. This one run shows both the fallback and least privilege at work.
 

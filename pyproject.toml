@@ -15,8 +15,11 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "cfn-lint>=1.61,<2",
     "pytest>=9.2,<10",
+    "pyyaml>=6.0.4,<7",
     "ruff>=0.17,<0.18",
+    "shellcheck-py>=0.11,<1",
 ]
 
 [tool.setuptools.packages.find]

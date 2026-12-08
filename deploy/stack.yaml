@@ -1,0 +1,355 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Risk scoring agent on ECS Fargate: two least-privilege IAM roles, a private subnet that
+  reaches AWS only through VPC endpoints, and the bucket, registry, logs and cluster it runs with.
+
+Parameters:
+  BedrockModelId:
+    Type: String
+    Description: The primary model's cross-region inference profile, e.g. us.anthropic.claude-sonnet-...
+  BedrockFoundationModel:
+    Type: String
+    Description: The foundation model behind that profile; deploy.sh looks it up.
+  FallbackModelId:
+    Type: String
+    Description: The fallback model's cross-region inference profile, e.g. us.openai....
+  FallbackFoundationModel:
+    Type: String
+    Description: The foundation model behind the fallback profile; deploy.sh looks it up.
+  ImageTag:
+    Type: String
+    Description: The image to run; deploy.sh tags each build with the git commit.
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Description: A zone that offers the bedrock-runtime endpoint; deploy.sh looks one up.
+  S3PrefixListId:
+    Type: String
+    AllowedPattern: ^pl-[0-9a-f]+$
+    Description: The AWS-managed prefix list for S3 in this region; deploy.sh looks it up.
+
+Resources:
+  # ---------- IAM: who may do what ----------
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: risk-scoring-agent-task-role
+      Description: What the agent itself may do. Read input/, write output/, invoke its two models.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            # Only ECS tasks in this account, against the confused deputy problem.
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:*
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: risk-scoring-agent-task-policy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadCaseInput
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ${Bucket.Arn}/input/*
+              - Sid: WriteRiskResult
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub ${Bucket.Arn}/output/*
+              - Sid: InvokeThePrimaryProfile
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}
+              - Sid: InvokeThePrimaryModelOnlyThroughItsProfile
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub arn:aws:bedrock:*::foundation-model/${BedrockFoundationModel}
+                Condition:
+                  StringEquals:
+                    bedrock:InferenceProfileArn: !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}
+              - Sid: InvokeTheFallbackProfile
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${FallbackModelId}
+              - Sid: InvokeTheFallbackModelOnlyThroughItsProfile
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub arn:aws:bedrock:*::foundation-model/${FallbackFoundationModel}
+                Condition:
+                  StringEquals:
+                    bedrock:InferenceProfileArn: !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${FallbackModelId}
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: risk-scoring-agent-execution-role
+      Description: What ECS may do to start the task. Pull its one image, write its logs.
+      # As AWS documents it for the execution role: ECS sends no source to condition on.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: risk-scoring-agent-execution-policy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AuthenticateToEcr
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"  # AWS offers no narrower resource for this action
+              - Sid: PullTheAgentImageOnly
+                Effect: Allow
+                Action:
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource: !GetAtt Repository.Arn
+              - Sid: WriteTheAgentLogsOnly
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt LogGroup.Arn
+
+  # ---------- network: one private subnet with no route to the internet ----------
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true  # the endpoints' private DNS names need both
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: risk-scoring-agent-vpc
+
+  PrivateSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Ref AvailabilityZone
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: risk-scoring-agent-private-subnet
+
+  # Only the local route, plus the S3 gateway endpoint's: no internet or NAT gateway.
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: risk-scoring-agent-private-rt
+
+  PrivateSubnetRouteTable:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet
+      RouteTableId: !Ref PrivateRouteTable
+
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "Risk scoring agent task: no inbound; HTTPS out to the VPC endpoints and S3 only"
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:  # listing rules here replaces the default allow-all rule
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          DestinationPrefixListId: !Ref S3PrefixListId
+          Description: HTTPS to S3 through the gateway endpoint
+      Tags:
+        - Key: Name
+          Value: risk-scoring-agent-task-sg
+
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: "VPC endpoints: HTTPS in from the agent task only; nothing out"
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          SourceSecurityGroupId: !Ref TaskSecurityGroup
+          Description: HTTPS from the agent task
+      SecurityGroupEgress:
+        - IpProtocol: "-1"
+          CidrIp: 127.0.0.1/32
+          Description: No outbound traffic (replaces the default allow-all rule)
+      Tags:
+        - Key: Name
+          Value: risk-scoring-agent-endpoints-sg
+
+  # A separate rule, since each group refers to the other.
+  TaskToEndpointsEgress:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref TaskSecurityGroup
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      DestinationSecurityGroupId: !Ref EndpointSecurityGroup
+      Description: HTTPS to the VPC endpoints
+
+  # The only ways out of the subnet.
+  EcrApiEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.ecr.api
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+
+  EcrDkrEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.ecr.dkr
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+
+  LogsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.logs
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+
+  BedrockRuntimeEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.bedrock-runtime
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+
+  # S3 for the bucket and for ECR's image layers, which ECR serves from S3.
+  S3Endpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.s3
+      VpcEndpointType: Gateway
+      RouteTableIds: [!Ref PrivateRouteTable]
+
+  # ---------- storage, registry, logs and compute ----------
+  Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub risk-scoring-agent-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt Bucket.Arn
+              - !Sub ${Bucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: risk-scoring-agent
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EmptyOnDelete: true  # so deleting the stack also deletes the images
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ecs/risk-scoring-agent
+      RetentionInDays: 7
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: risk-scoring-agent
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: risk-scoring-agent
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      RuntimePlatform:
+        CpuArchitecture: ARM64
+        OperatingSystemFamily: LINUX
+      Cpu: "256"
+      Memory: "512"
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: risk-scoring-agent
+          Image: !Sub ${Repository.RepositoryUri}:${ImageTag}
+          Essential: true
+          Environment:
+            - Name: AWS_DEFAULT_REGION
+              Value: !Ref AWS::Region
+            - Name: BEDROCK_MODEL_ID
+              Value: !Ref BedrockModelId
+            - Name: FALLBACK_MODEL_ID
+              Value: !Ref FallbackModelId
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: agent
+
+Outputs:
+  BucketName:
+    Value: !Ref Bucket
+  RepositoryUri:
+    Value: !GetAtt Repository.RepositoryUri
+  ClusterName:
+    Value: !Ref Cluster
+  TaskDefinitionArn:
+    Value: !Ref TaskDefinition
+  TaskRoleArn:
+    Value: !GetAtt TaskRole.Arn
+  SubnetId:
+    Value: !Ref PrivateSubnet
+  TaskSecurityGroupId:
+    Value: !Ref TaskSecurityGroup
+  LogGroupName:
+    Value: !Ref LogGroup

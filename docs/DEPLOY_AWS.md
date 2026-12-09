@@ -3,7 +3,7 @@
 This guide takes the agent from your laptop to an ECS Fargate task that:
 - runs under its own least-privilege IAM role;
 - sits in a private subnet with no route to the internet;
-- calls Amazon Nova Pro on Amazon Bedrock, and OpenAI GPT-6 Sol on Bedrock if Nova Pro fails.
+- calls Amazon Nova Pro on Amazon Bedrock, and OpenAI GPT-6 Luna on Bedrock if Nova Pro fails.
 
 All of it is one CloudFormation stack, [deploy/stack.yaml](../deploy/stack.yaml), so one command creates it and one deletes it. Follow the steps in order: each one says what to screenshot for the lab PDF. Plan on about 30 minutes, most of it the first deploy and the image build.
 
@@ -42,7 +42,7 @@ Everything the stack creates starts with the cohort prefix `cohort2-team-vedansh
 | Docker Desktop, running | `brew install --cask docker`, then open Docker.app once | `docker info` |
 | Admin credentials: an IAM Identity Center profile, **never the root user** | `aws configure sso` | `aws sts get-caller-identity` prints your account |
 | Your `.env` | `cp .env.example .env`, then set `AWS_PROFILE` to that profile and `AWS_DEFAULT_REGION` (default `us-east-1`). Step 2 fills in the model IDs | Every deploy script loads it. For laptop runs, load it with `set -a && source .env && set +a` |
-| Bedrock model access enabled for Amazon Nova Pro and OpenAI GPT-6 Sol in `us-east-1` | Bedrock console (`us-east-1`) → **Model catalog** → each model | Step 3 succeeds for both |
+| Bedrock model access enabled for Amazon Nova Pro and OpenAI GPT-6 Luna in `us-east-1` | Bedrock console (`us-east-1`) → **Model catalog** → each model | Step 3 succeeds for both |
 
 Or use AWS CloudShell, which already has the AWS CLI and Docker.
 
@@ -52,7 +52,8 @@ Your admin credentials are used only to *create* the stack. The agent never sees
 
 New models on Bedrock are called through an **inference profile**. A `us.` profile keeps processing inside US regions. You need two:
 - **Primary:** Amazon Nova Pro, `us.amazon.nova-pro-v1:0`.
-- **Fallback:** OpenAI GPT-6 Sol, `us.openai.gpt-6-sol`. It is asked once when Nova Pro fails: refused, throttled after boto3's retries, timed out, or a malformed answer.
+- **Fallback:** OpenAI GPT-6 Luna, `us.openai.gpt-6-luna`. It is asked once when Nova Pro fails: refused, throttled after boto3's retries, timed out, or a malformed answer.
+  Why Luna: about 20x cheaper than the GPT-6 model we used before (about $0.11 input / $0.55 output per 1M tokens through the `us.` profile), and still a different provider from Nova Pro.
 
 A third model, Amazon Nova Lite (`us.amazon.nova-lite-v1:0`), is the **forbidden** model: the task role may not invoke it, and steps 5 and 7 use it to prove that. Claude on Bedrock is blocked for our account (a channel program account), so we don't use it.
 
@@ -66,7 +67,7 @@ Check that both are `ACTIVE`, then put them into `.env`:
 
 ```bash
 BEDROCK_MODEL_ID=us.amazon.nova-pro-v1:0
-FALLBACK_MODEL_ID=us.openai.gpt-6-sol
+FALLBACK_MODEL_ID=us.openai.gpt-6-luna
 ```
 
 **Why the fallback is an OpenAI model on Bedrock:**
@@ -197,7 +198,7 @@ FORCE_FALLBACK=1 ./deploy/run.sh
 
 This run points the primary at a model the task role may not invoke, Nova Lite (`us.amazon.nova-lite-v1:0`). `run.sh` refuses to start if Nova Lite is your `BEDROCK_MODEL_ID` or `FALLBACK_MODEL_ID`, since the test would then prove nothing:
 1. Bedrock refuses the call with `AccessDeniedException`.
-2. The agent asks the GPT-6 Sol fallback, which answers.
+2. The agent asks the GPT-6 Luna fallback, which answers.
 
 The result goes to `output/APP-1003-fallback.json`, so the normal result isn't overwritten. This one run shows both the fallback and least privilege at work.
 

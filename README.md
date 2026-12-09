@@ -1,6 +1,6 @@
 # Risk scoring agent on Amazon Bedrock
 
-This repo runs one agent from the Week 8 multi-agent underwriting pipeline, the **risk scoring agent**. Its model is Amazon Nova Pro on **Amazon Bedrock**, with **OpenAI GPT-6 Sol on Bedrock as the fallback**. Amazon Nova Lite is the forbidden model the deploy scripts use to prove the task role can't invoke anything else. Claude on Bedrock is blocked for our account, so we don't use it.
+This repo runs one agent from the Week 8 multi-agent underwriting pipeline, the **risk scoring agent**. Its model is Amazon Nova Pro on **Amazon Bedrock**, with **OpenAI GPT-6 Luna on Bedrock as the fallback**. Amazon Nova Lite is the forbidden model the deploy scripts use to prove the task role can't invoke anything else. Claude on Bedrock is blocked for our account, so we don't use it.
 
 The agent reads a case (what the intake and enrichment agents produced), scores the applicant's risk of future claims from 0 to 100, and writes the result.
 
@@ -9,7 +9,7 @@ data/cases/APP-100x.json  ──►  risk_scoring_agent(intake, enrichment, llm)
   {case_id, intake,             │                                                 risk_factors, rationale,
    enrichment}                  └─ llm = FallbackLLM(                             model, fallback_error,
                                            BedrockAdapter(Nova Pro),              usage, latency_ms}
-                                           BedrockAdapter(GPT-6 Sol fallback))
+                                           BedrockAdapter(GPT-6 Luna fallback))
 ```
 
 ## Adapter pattern

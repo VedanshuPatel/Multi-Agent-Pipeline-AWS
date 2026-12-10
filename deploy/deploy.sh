@@ -34,7 +34,7 @@ aws cloudformation deploy --stack-name "$STACK" --template-file "${DEPLOY_DIR}/s
   "BedrockModelId=${BEDROCK_MODEL_ID}" "BedrockFoundationModel=${MODEL}" \
   "FallbackModelId=${FALLBACK_MODEL_ID}" "FallbackFoundationModel=${FALLBACK_MODEL}" \
   "ImageTag=${TAG}" "AvailabilityZone=${ZONE}" "S3PrefixListId=${S3_PREFIX_LIST}" \
-  "NamePrefix=${STACK}"
+  "NamePrefix=${STACK}" "MaxOutputTokens=${MAX_OUTPUT_TOKENS:-4000}"
 aws cloudformation describe-stack-resources --stack-name "$STACK" --output table \
   --query 'StackResources[].{Resource:LogicalResourceId,Type:ResourceType,Status:ResourceStatus}'
 

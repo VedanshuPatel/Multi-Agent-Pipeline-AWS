@@ -6,13 +6,13 @@ Description: >-
 Parameters:
   BedrockModelId:
     Type: String
-    Description: The primary model's cross-region inference profile, e.g. us.amazon.nova-pro-v1:0
+    Description: The primary model's cross-region inference profile, e.g. us.openai.gpt-6-luna
   BedrockFoundationModel:
     Type: String
     Description: The foundation model behind that profile; deploy.sh looks it up.
   FallbackModelId:
     Type: String
-    Description: The fallback model's cross-region inference profile, e.g. us.openai....
+    Description: The fallback model's cross-region inference profile, e.g. us.amazon.nova-pro-v1:0
   FallbackFoundationModel:
     Type: String
     Description: The foundation model behind the fallback profile; deploy.sh looks it up.
@@ -34,6 +34,13 @@ Parameters:
     Type: String
     AllowedPattern: ^pl-[0-9a-f]+$
     Description: The AWS-managed prefix list for S3 in this region; deploy.sh looks it up.
+  MaxOutputTokens:
+    Type: Number
+    Default: 4000
+    MinValue: 1
+    Description: >-
+      Output token cap per model call. A reasoning model's reasoning tokens count as output, so
+      the default leaves it room to answer.
 
 Resources:
   # ---------- IAM: who may do what ----------
@@ -337,6 +344,8 @@ Resources:
               Value: !Ref BedrockModelId
             - Name: FALLBACK_MODEL_ID
               Value: !Ref FallbackModelId
+            - Name: MAX_OUTPUT_TOKENS
+              Value: !Ref MaxOutputTokens
           LogConfiguration:
             LogDriver: awslogs
             Options:

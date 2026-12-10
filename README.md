@@ -56,7 +56,7 @@ set -a && source .env && set +a       # load it into this shell
 |---|---|---|
 | `BEDROCK_MODEL_ID` | required | The primary Bedrock inference profile (or model) to call |
 | `FALLBACK_MODEL_ID` | unset (no fallback) | Asked once when the primary fails |
-| `MAX_OUTPUT_TOKENS` | `1000` | Output token cap per call. Set `4000` when GPT-6 Luna is the primary: its reasoning tokens count as output |
+| `MAX_OUTPUT_TOKENS` | `1000` (`4000` on Fargate) | Output token cap per call. Set `4000` when GPT-6 Luna is the primary: its reasoning tokens count as output. `deploy.sh` passes it to the Fargate task |
 | `TEMPERATURE` | unset (the model's default) | 0–1 |
 | `LLM_REQUEST_TIMEOUT_S` | `60` | Read timeout per Bedrock call. boto3 retries throttling and server errors (three attempts in all) before the fallback is asked |
 | `AWS_DEFAULT_REGION` | your profile's region | boto3 reads this one, not `AWS_REGION` |

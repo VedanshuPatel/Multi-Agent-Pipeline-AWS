@@ -71,7 +71,7 @@ FALLBACK_MODEL_ID=us.amazon.nova-pro-v1:0
 MAX_OUTPUT_TOKENS=4000
 ```
 
-**Why `MAX_OUTPUT_TOKENS=4000`:** Luna is a reasoning model, and its reasoning tokens count as output. At the default of 1000 it can spend the whole budget before it answers, and the call fails with `stop reason max_tokens`. This setting applies to laptop runs only: the Fargate task doesn't receive `MAX_OUTPUT_TOKENS` (see [Troubleshooting](#troubleshooting)).
+**Why `MAX_OUTPUT_TOKENS=4000`:** Luna is a reasoning model, and its reasoning tokens count as output. At the agent's default of 1000 it can spend the whole budget before it answers, and the call fails with `stop reason max_tokens`. The stack passes `MAX_OUTPUT_TOKENS` to the Fargate task too: `deploy.sh` sends the value from `.env` as the `MaxOutputTokens` parameter, or 4000 when it's unset.
 
 **Why the fallback is Nova Pro, on Bedrock:**
 - **A different provider.** An OpenAI outage, quota limit or model retirement doesn't take the fallback down with it.
@@ -239,7 +239,7 @@ It empties the bucket, which CloudFormation won't delete while it holds objects.
 | `… is in ROLLBACK_COMPLETE state and can not be updated` | The stack's first create failed, and CloudFormation rolled it back | Fix the cause from **Events**, run `./deploy/teardown.sh`, then `./deploy/deploy.sh` |
 | `CREATE_FAILED` on `Bucket`: `already exists` | A bucket named `cohort2-team-vedanshu-underwriting-<account>-<region>` is left from an earlier attempt | Empty and delete it in the S3 console, then deploy again |
 | The fallback-only smoke test fails with `ValidationException` mentioning `toolChoice` or tools | That model doesn't accept forced tool use through Converse | Pick another profile from step 2 that supports tool use through Converse |
-| `InvalidLLMResponse: response carried no RiskAssessment (stop reason max_tokens)`, or on Fargate Nova Pro answering with that as `fallback_error` | A reasoning model such as GPT-6 Luna spent its output budget before answering | Set `MAX_OUTPUT_TOKENS=4000` in `.env` for laptop runs. For Fargate, also add it to the container's `Environment` in `deploy/stack.yaml` and to the expected environment in `tests/test_stack.py`, then re-run `deploy.sh` |
+| `InvalidLLMResponse: response carried no RiskAssessment (stop reason max_tokens)`, or on Fargate Nova Pro answering with that as `fallback_error` | A reasoning model such as GPT-6 Luna spent its output budget before answering | Raise `MAX_OUTPUT_TOKENS` in `.env` (4000 or more). For Fargate, re-run `deploy.sh` so the stack passes the new value to the task |
 | `error … primary failed (…); fallback failed (…)` | Both models failed. The two reasons are in the message | Fix the first one; the fallback covers only one model at a time |
 | Task stops with `CannotPullContainerError` | The task can't reach ECR: an endpoint or a security group rule is missing | Check that `ecr.api`, `ecr.dkr` and the **s3 gateway** endpoint exist (image layers come from S3) and that the task SG allows HTTPS to the endpoints SG |
 | Task stops with `ResourceInitializationError … logs` | The `logs` endpoint is missing, or the execution role can't write the log group | Check the stack's **Resources** and the execution role's policy |

@@ -244,7 +244,17 @@ def test_deploy_passes_every_stack_parameter(deployed):
         "AvailabilityZone": "us-east-1a",
         "S3PrefixListId": "pl-63a5400a",
         "NamePrefix": PREFIX,
+        "MaxOutputTokens": "4000",
     }
+
+
+def test_deploy_passes_max_output_tokens_from_env(tmp_path):
+    env_file = f"BEDROCK_MODEL_ID={MODEL_ID}\nFALLBACK_MODEL_ID={FALLBACK_MODEL_ID}\n"
+    env_file += "MAX_OUTPUT_TOKENS=2500\n"
+    result, calls = _run(tmp_path, "deploy.sh", env_file=env_file)
+    assert result.returncode == 0, result.stderr
+
+    assert "MaxOutputTokens=2500" in _call(calls, "aws", "cloudformation", "deploy")
 
 
 def test_deploy_builds_for_amd64_and_pushes_the_image_the_stack_runs(deployed):

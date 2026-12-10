@@ -1,6 +1,6 @@
 # Risk scoring agent on Amazon Bedrock
 
-This repo runs one agent from the Week 8 multi-agent underwriting pipeline, the **risk scoring agent**. Its model is Amazon Nova Pro on **Amazon Bedrock**, with **OpenAI GPT-6 Luna on Bedrock as the fallback**. Amazon Nova Lite is the forbidden model the deploy scripts use to prove the task role can't invoke anything else. Claude on Bedrock is blocked for our account, so we don't use it.
+This repo runs one agent from the Week 8 multi-agent underwriting pipeline, the **risk scoring agent**. Its model is OpenAI GPT-6 Luna on **Amazon Bedrock**, with **Amazon Nova Pro on Bedrock as the fallback**. Amazon Nova Lite is the forbidden model the deploy scripts use to prove the task role can't invoke anything else. Claude on Bedrock is blocked for our account, so we don't use it.
 
 The agent reads a case (what the intake and enrichment agents produced), scores the applicant's risk of future claims from 0 to 100, and writes the result.
 
@@ -8,8 +8,8 @@ The agent reads a case (what the intake and enrichment agents produced), scores 
 data/cases/APP-100x.json  ──►  risk_scoring_agent(intake, enrichment, llm)  ──►  {risk_score, risk_level,
   {case_id, intake,             │                                                 risk_factors, rationale,
    enrichment}                  └─ llm = FallbackLLM(                             model, fallback_error,
-                                           BedrockAdapter(Nova Pro),              usage, latency_ms}
-                                           BedrockAdapter(GPT-6 Luna fallback))
+                                           BedrockAdapter(GPT-6 Luna),            usage, latency_ms}
+                                           BedrockAdapter(Nova Pro fallback))
 ```
 
 ## Adapter pattern
@@ -56,7 +56,7 @@ set -a && source .env && set +a       # load it into this shell
 |---|---|---|
 | `BEDROCK_MODEL_ID` | required | The primary Bedrock inference profile (or model) to call |
 | `FALLBACK_MODEL_ID` | unset (no fallback) | Asked once when the primary fails |
-| `MAX_OUTPUT_TOKENS` | `1000` | Output token cap per call |
+| `MAX_OUTPUT_TOKENS` | `1000` (`4000` on Fargate) | Output token cap per call. Set `4000` when GPT-6 Luna is the primary: its reasoning tokens count as output. `deploy.sh` passes it to the Fargate task |
 | `TEMPERATURE` | unset (the model's default) | 0–1 |
 | `LLM_REQUEST_TIMEOUT_S` | `60` | Read timeout per Bedrock call. boto3 retries throttling and server errors (three attempts in all) before the fallback is asked |
 | `AWS_DEFAULT_REGION` | your profile's region | boto3 reads this one, not `AWS_REGION` |
@@ -71,7 +71,7 @@ Besides the agent's own tests, `pytest` checks the deployment without calling AW
 ./deploy/deploy.sh                # the stack, the image and the cases
 ./deploy/check-iam.sh             # least privilege, checked by the IAM policy simulator
 ./deploy/run.sh APP-1003          # one Fargate task in the private subnet; prints the log and the result
-FORCE_FALLBACK=1 ./deploy/run.sh  # the primary is refused, so the OpenAI fallback answers
+FORCE_FALLBACK=1 ./deploy/run.sh  # the primary is refused, so the Nova Pro fallback answers
 ./deploy/teardown.sh              # deletes everything
 ```
 

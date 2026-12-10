@@ -24,6 +24,7 @@ PARAMETERS = {
     "AvailabilityZone": "us-east-1a",
     "S3PrefixListId": "pl-63a5400a",
     "NamePrefix": PREFIX,
+    "MaxOutputTokens": "2500",
 }
 PSEUDO_PARAMETERS = {"AWS::AccountId": "123456789012", "AWS::Region": "us-east-1"}
 VALUES = PARAMETERS | PSEUDO_PARAMETERS
@@ -167,6 +168,16 @@ def test_stack_takes_exactly_the_parameters_deploy_sh_passes(template):
 )
 def test_name_prefix_parameter(template, key, expected):
     assert template["Parameters"]["NamePrefix"].get(key) == expected
+
+
+# A reasoning model's reasoning tokens count as output, so the default leaves it room to answer.
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [("Type", "Number"), ("Default", 4000), ("MinValue", 1)],
+    ids=["type", "default", "min value"],
+)
+def test_max_output_tokens_parameter(template, key, expected):
+    assert template["Parameters"]["MaxOutputTokens"].get(key) == expected
 
 
 @pytest.mark.parametrize(
@@ -481,10 +492,11 @@ def test_container_runs_the_tagged_image_and_logs_to_its_group(container):
     }
 
 
-def test_container_sets_the_models_and_region_and_no_secrets(container):
+def test_container_sets_the_models_region_and_output_cap_and_no_secrets(container):
     assert {variable["Name"]: variable["Value"] for variable in container["Environment"]} == {
         "AWS_DEFAULT_REGION": "us-east-1",
         "BEDROCK_MODEL_ID": PARAMETERS["BedrockModelId"],
         "FALLBACK_MODEL_ID": PARAMETERS["FallbackModelId"],
+        "MAX_OUTPUT_TOKENS": PARAMETERS["MaxOutputTokens"],
     }
     assert "Secrets" not in container

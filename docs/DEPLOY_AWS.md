@@ -3,7 +3,7 @@
 This guide takes the agent from your laptop to an ECS Fargate task that:
 - runs under its own least-privilege IAM role;
 - sits in a private subnet with no route to the internet;
-- calls Amazon Nova Pro on Amazon Bedrock, and OpenAI GPT-6 Luna on Bedrock if Nova Pro fails.
+- calls OpenAI GPT-6 Luna on Amazon Bedrock, and Amazon Nova Pro on Bedrock if Luna fails.
 
 All of it is one CloudFormation stack, [deploy/stack.yaml](../deploy/stack.yaml), so one command creates it and one deletes it. Follow the steps in order: each one says what to screenshot for the lab PDF. Plan on about 30 minutes, most of it the first deploy and the image build.
 
@@ -42,7 +42,7 @@ Everything the stack creates starts with the cohort prefix `cohort2-team-vedansh
 | Docker Desktop, running | `brew install --cask docker`, then open Docker.app once | `docker info` |
 | Admin credentials: an IAM Identity Center profile, **never the root user** | `aws configure sso` | `aws sts get-caller-identity` prints your account |
 | Your `.env` | `cp .env.example .env`, then set `AWS_PROFILE` to that profile and `AWS_DEFAULT_REGION` (default `us-east-1`). Step 2 fills in the model IDs | Every deploy script loads it. For laptop runs, load it with `set -a && source .env && set +a` |
-| Bedrock model access enabled for Amazon Nova Pro and OpenAI GPT-6 Luna in `us-east-1` | Bedrock console (`us-east-1`) → **Model catalog** → each model | Step 3 succeeds for both |
+| Bedrock model access enabled for OpenAI GPT-6 Luna and Amazon Nova Pro in `us-east-1` | Bedrock console (`us-east-1`) → **Model catalog** → each model | Step 3 succeeds for both |
 
 Or use AWS CloudShell, which already has the AWS CLI and Docker.
 
@@ -51,9 +51,9 @@ Your admin credentials are used only to *create* the stack. The agent never sees
 ## 2. Pick the models: two inference profile IDs
 
 New models on Bedrock are called through an **inference profile**. A `us.` profile keeps processing inside US regions. You need two:
-- **Primary:** Amazon Nova Pro, `us.amazon.nova-pro-v1:0`.
-- **Fallback:** OpenAI GPT-6 Luna, `us.openai.gpt-6-luna`. It is asked once when Nova Pro fails: refused, throttled after boto3's retries, timed out, or a malformed answer.
-  Why Luna: about 20x cheaper than the GPT-6 model we used before (about $0.11 input / $0.55 output per 1M tokens through the `us.` profile), and still a different provider from Nova Pro.
+- **Primary:** OpenAI GPT-6 Luna, `us.openai.gpt-6-luna`.
+  Why Luna first: it costs about half as much per call as Nova Pro (about $0.0012 against about $0.0025 for one case).
+- **Fallback:** Amazon Nova Pro, `us.amazon.nova-pro-v1:0`. It is asked once when Luna fails: refused, throttled after boto3's retries, timed out, or a malformed answer.
 
 A third model, Amazon Nova Lite (`us.amazon.nova-lite-v1:0`), is the **forbidden** model: the task role may not invoke it, and steps 5 and 7 use it to prove that. Claude on Bedrock is blocked for our account (a channel program account), so we don't use it.
 
@@ -66,18 +66,21 @@ aws bedrock list-inference-profiles \
 Check that both are `ACTIVE`, then put them into `.env`:
 
 ```bash
-BEDROCK_MODEL_ID=us.amazon.nova-pro-v1:0
-FALLBACK_MODEL_ID=us.openai.gpt-6-luna
+BEDROCK_MODEL_ID=us.openai.gpt-6-luna
+FALLBACK_MODEL_ID=us.amazon.nova-pro-v1:0
+MAX_OUTPUT_TOKENS=4000
 ```
 
-**Why the fallback is an OpenAI model on Bedrock:**
-- **A different provider.** An Amazon Nova outage, quota limit or model retirement doesn't take the fallback down with it.
+**Why `MAX_OUTPUT_TOKENS=4000`:** Luna is a reasoning model, and its reasoning tokens count as output. At the default of 1000 it can spend the whole budget before it answers, and the call fails with `stop reason max_tokens`. This setting applies to laptop runs only: the Fargate task doesn't receive `MAX_OUTPUT_TOKENS` (see [Troubleshooting](#troubleshooting)).
+
+**Why the fallback is Nova Pro, on Bedrock:**
+- **A different provider.** An OpenAI outage, quota limit or model retirement doesn't take the fallback down with it.
 - **Still on Bedrock.** The private subnet has no internet route. A model on Bedrock is reached through the same `bedrock-runtime` endpoint, under the same task role, with no API key. A fallback outside AWS would need a NAT gateway and a secret, which this design avoids.
 
 **Constraints on the fallback:**
 - It must be a `us.` inference profile: `deploy.sh` looks up the model behind it with `get-inference-profile`.
 - It must support tool use through the Converse API. Step 3 checks this.
-- A fallback answers only when Nova Pro fails, so it doesn't need to be the largest model; compare prices on the Bedrock pricing page if you switch it.
+- A fallback answers only when Luna fails, so it doesn't need to be the largest model; compare prices on the Bedrock pricing page if you switch it.
 
 The task role may invoke these two models and no other.
 
@@ -90,12 +93,12 @@ python3.15 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/pytest                     # all green, no network
 set -a && source .env && set +a      # load your settings into this shell
 
-# 1. Nova Pro, with the fallback configured
+# 1. GPT-6 Luna, with the fallback configured
 .venv/bin/python -m underwriting data/cases/APP-1003.json output/local/APP-1003.json
 
 # 2. The fallback model on its own: it must handle the same request
 BEDROCK_MODEL_ID="$FALLBACK_MODEL_ID" FALLBACK_MODEL_ID= \
-  .venv/bin/python -m underwriting data/cases/APP-1003.json output/local/APP-1003-openai.json
+  .venv/bin/python -m underwriting data/cases/APP-1003.json output/local/APP-1003-nova-pro.json
 ```
 
 **Expected,** for each run:
@@ -143,13 +146,14 @@ It asks the IAM policy simulator, which is AWS's own policy evaluation, 15 quest
 ```
 ==> What the task role cohort2-team-vedanshu-underwriting-task-role may do
   ok          s3:GetObject                   allowed       arn:aws:s3:::…/input/APP-1003.json
+  ok          bedrock:InvokeModel            allowed       arn:aws:bedrock:…:inference-profile/us.openai.gpt-6-luna
+  …
   ok          bedrock:InvokeModel            allowed       arn:aws:bedrock:…:inference-profile/us.amazon.nova-pro-v1:0
   ok          bedrock:InvokeModel            allowed       arn:aws:bedrock:…::foundation-model/amazon.nova-pro-v1:0 (through its profile)
-  …
 ==> What it may not do
   ok          s3:DeleteObject                implicitDeny  arn:aws:s3:::…/input/APP-1003.json
-  ok          bedrock:InvokeModel            implicitDeny  arn:aws:bedrock:…::foundation-model/amazon.nova-pro-v1:0
   …
+  ok          bedrock:InvokeModel            implicitDeny  arn:aws:bedrock:…::foundation-model/amazon.nova-pro-v1:0
   ok          bedrock:InvokeModel            implicitDeny  arn:aws:bedrock:…::foundation-model/amazon.nova-lite-v1:0
   …
 ```
@@ -183,7 +187,8 @@ Each run starts the task in the private subnet with `assignPublicIp=DISABLED`, a
 - the result it wrote to `s3://…/output/<case>.json`.
 
 **Expected:**
-- `ExitCode: 0` and the result JSON, with Nova Pro (`us.amazon.nova-pro-v1:0`) as `model` and `"fallback_error": null`;
+- `ExitCode: 0` and the result JSON, with GPT-6 Luna (`us.openai.gpt-6-luna`) as `model` and `"fallback_error": null`;
+  if `model` is Nova Pro and `fallback_error` mentions `max_tokens`, Luna ran out of output budget: see the `max_tokens` row in [Troubleshooting](#troubleshooting);
 - APP-1001 scores low, APP-1002 (recent DUI) high, and APP-1003 high or upper-medium.
 
 📸 **Screenshot 3:**
@@ -198,7 +203,7 @@ FORCE_FALLBACK=1 ./deploy/run.sh
 
 This run points the primary at a model the task role may not invoke, Nova Lite (`us.amazon.nova-lite-v1:0`). `run.sh` refuses to start if Nova Lite is your `BEDROCK_MODEL_ID` or `FALLBACK_MODEL_ID`, since the test would then prove nothing:
 1. Bedrock refuses the call with `AccessDeniedException`.
-2. The agent asks the GPT-6 Luna fallback, which answers.
+2. The agent asks the Nova Pro fallback, which answers.
 
 The result goes to `output/APP-1003-fallback.json`, so the normal result isn't overwritten. This one run shows both the fallback and least privilege at work.
 
@@ -233,8 +238,8 @@ It empties the bucket, which CloudFormation won't delete while it holds objects.
 | `deploy.sh` fails with `Failed to create/update the stack` | A resource couldn't be created | CloudFormation console → the stack → **Events**: the first `CREATE_FAILED` row says why |
 | `… is in ROLLBACK_COMPLETE state and can not be updated` | The stack's first create failed, and CloudFormation rolled it back | Fix the cause from **Events**, run `./deploy/teardown.sh`, then `./deploy/deploy.sh` |
 | `CREATE_FAILED` on `Bucket`: `already exists` | A bucket named `cohort2-team-vedanshu-underwriting-<account>-<region>` is left from an earlier attempt | Empty and delete it in the S3 console, then deploy again |
-| The fallback-only smoke test fails with `ValidationException` mentioning `toolChoice` or tools | That model doesn't accept forced tool use through Converse | Pick another OpenAI profile from step 2 |
-| `InvalidLLMResponse: response carried no RiskAssessment (stop reason max_tokens)` | A reasoning model spent its output budget before answering | Raise `MAX_OUTPUT_TOKENS` in `.env` (e.g. 4000) for laptop runs. For Fargate, also add it to the container's `Environment` in `deploy/stack.yaml` and to the expected environment in `tests/test_stack.py`, then re-run `deploy.sh` |
+| The fallback-only smoke test fails with `ValidationException` mentioning `toolChoice` or tools | That model doesn't accept forced tool use through Converse | Pick another profile from step 2 that supports tool use through Converse |
+| `InvalidLLMResponse: response carried no RiskAssessment (stop reason max_tokens)`, or on Fargate Nova Pro answering with that as `fallback_error` | A reasoning model such as GPT-6 Luna spent its output budget before answering | Set `MAX_OUTPUT_TOKENS=4000` in `.env` for laptop runs. For Fargate, also add it to the container's `Environment` in `deploy/stack.yaml` and to the expected environment in `tests/test_stack.py`, then re-run `deploy.sh` |
 | `error … primary failed (…); fallback failed (…)` | Both models failed. The two reasons are in the message | Fix the first one; the fallback covers only one model at a time |
 | Task stops with `CannotPullContainerError` | The task can't reach ECR: an endpoint or a security group rule is missing | Check that `ecr.api`, `ecr.dkr` and the **s3 gateway** endpoint exist (image layers come from S3) and that the task SG allows HTTPS to the endpoints SG |
 | Task stops with `ResourceInitializationError … logs` | The `logs` endpoint is missing, or the execution role can't write the log group | Check the stack's **Resources** and the execution role's policy |
